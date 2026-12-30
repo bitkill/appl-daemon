@@ -121,31 +121,6 @@ function main(a) {
 }
 """
 
-let messagesReadScript = """
-function main(a) {
-    if (!a.chat) err('chat (id, chat name, or participant phone/name) is required');
-    const Msgs = Application('Messages');
-    const limit = a.limit || 20;
-    const needle = String(a.chat).toLowerCase();
-    let chat = null;
-    const chats = Msgs.chats();
-    for (const c of chats) {
-        if (String(c.id()) === String(a.chat) || c.name() === a.chat) { chat = c; break; }
-        let names = [];
-        try { names = c.participants().map(function(p){ return p.name(); }); } catch (e) {}
-        if (names.some(function(n){ return n === a.chat || n.indexOf(needle) !== -1; })) { chat = c; break; }
-    }
-    if (!chat) err('No chat matching: ' + a.chat);
-    const msgs = chat.messages().map(function(m) {
-        let sender = '';
-        try { sender = m.sender().name(); } catch (e) {}
-        return { text: m.text(), date: iso(m.date()), from: sender };
-    });
-    msgs.sort(function(x, y){ return x.date < y.date ? -1 : 1; });
-    return { chat: chat.name(), messages: msgs.slice(-limit) };
-}
-"""
-
 let messagesSendScript = """
 function main(a) {
     if (!a.to) err('to (phone number or chat participant) is required');

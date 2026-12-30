@@ -32,6 +32,9 @@ actor CalendarStore {
     func events(_ args: ToolArguments) throws -> Value {
         let from = try args.date("from")?.date ?? Date(timeIntervalSinceNow: -Self.day)
         let to = try args.date("to")?.date ?? Date(timeIntervalSinceNow: 7 * Self.day)
+        // Event notes are rich text and usually boilerplate (meeting links,
+        // agendas), so hand back an excerpt unless the caller wants it all.
+        let notesLimit = args.bool("include_notes") ? Int.max : 300
         let store = try store()
         var found: [EKEvent] = []
         let isComplete = search(store, from, to, in: try matchingCalendars(store, args.string("calendar"))) {
@@ -49,7 +52,7 @@ actor CalendarStore {
                     "end": isoValue(event.endDate),
                     "all_day": b(event.isAllDay),
                     "location": s(event.location ?? ""),
-                    "notes": s(event.notes ?? ""),
+                    "notes": s(truncated(event.notes, limit: notesLimit)),
                 ])
             }),
             "count": n(found.count),

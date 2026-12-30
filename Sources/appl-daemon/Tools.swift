@@ -26,6 +26,8 @@ struct AppleTool {
         /// Runs a script through osascript.
         case jxa(String)
         case eventKit(@Sendable (ToolArguments) async throws -> Value)
+        /// Runs in this process, e.g. reading a local database.
+        case local(@Sendable (ToolArguments) async throws -> Value)
     }
 
     let tool: Tool
@@ -37,7 +39,8 @@ struct AppleTool {
     func run(_ arguments: [String: Value]) async throws -> String {
         switch action {
         case .jxa(let script): try runJXA(body: script, arguments.mapValues(valueToAny))
-        case .eventKit(let body): try jsonText(await body(ToolArguments(values: arguments)))
+        case .eventKit(let body), .local(let body):
+            try jsonText(await body(ToolArguments(values: arguments)))
         }
     }
 }
@@ -144,11 +147,12 @@ let appleTools: [AppleTool] = [
     AppleTool(
         tool: Tool(
             name: "calendar_events",
-            description: "List calendar events in a date range (ISO-8601). Defaults: from = 24h ago, to = 7 days ahead. Returns {events, count}, at most 200 events, plus truncated when the search ran out of time.",
+            description: "List calendar events in a date range (ISO-8601). Defaults: from = 24h ago, to = 7 days ahead. Returns {events, count}, at most 200 events, plus truncated when the search ran out of time. Event notes are cut to 300 characters; pass include_notes to get them whole.",
             inputSchema: schema([
                 "from": prop("string", "Range start, ISO-8601"),
                 "to": prop("string", "Range end, ISO-8601"),
                 "calendar": prop("string", "Restrict to this calendar"),
+                "include_notes": prop("boolean", "Return full event notes instead of a 300-character excerpt (default false)"),
             ], [])),
         action: .eventKit { try await CalendarStore.shared.events($0) }),
     AppleTool(
@@ -188,12 +192,12 @@ let appleTools: [AppleTool] = [
     AppleTool(
         tool: Tool(
             name: "messages_read",
-            description: "Read the last N messages of a chat. `chat` can be the chat id, the chat name, or a participant's phone number / name.",
+            description: "Read the last N messages of a chat, oldest first. `chat` can be the chat id, the chat name, or a participant's phone number / name. Reads the Messages database, which needs Full Disk Access for appl-daemon.",
             inputSchema: schema([
                 "chat": prop("string", "Chat id, chat name, or participant"),
                 "limit": prop("integer", "Max messages (default 20)"),
             ], ["chat"])),
-        action: .jxa(messagesReadScript)),
+        action: .local { try await MessagesStore.read($0) }),
     AppleTool(
         tool: Tool(
             name: "messages_send",

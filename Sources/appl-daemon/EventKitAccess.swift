@@ -116,6 +116,15 @@ struct ToolArguments: Sendable {
         }
     }
 
+    func int(_ key: String) -> Int? {
+        switch values[key] {
+        case .int(let number): number
+        case .double(let number): Int(number)
+        case .string(let text): Int(text)
+        default: nil
+        }
+    }
+
     func date(_ key: String) throws -> ISODate? {
         guard let text = string(key) else { return nil }
         guard let date = ISODate(text) else { throw EventKitError("\(key) is not an ISO-8601 date: \(text)") }
@@ -168,6 +177,15 @@ func isoValue(_ date: Date?) -> Value {
 }
 
 // MARK: - Results
+
+/// Long fields that mostly carry rich-text boilerplate (event notes) are cut
+/// down for list results; callers ask for the whole thing explicitly.
+func truncated(_ text: String?, limit: Int) -> String {
+    guard let text, !text.isEmpty else { return "" }
+    guard text.count > limit else { return text }
+    return String(text.prefix(limit))
+        + "… (\(text.count - limit) more characters — pass include_notes: true for the full text)"
+}
 
 /// Encodes a tool result as JSON text, as the scripts return it.
 func jsonText(_ value: Value) throws -> String {

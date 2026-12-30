@@ -8,8 +8,9 @@ swift build -c release
 
 APP=ApplDaemon.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/appl-daemon "$APP/Contents/MacOS/appl-daemon"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 chmod +x "$APP/Contents/MacOS/appl-daemon"
 
 cat > "$APP/Contents/Info.plist" <<'EOF'
@@ -19,6 +20,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 <dict>
   <key>CFBundleExecutable</key><string>appl-daemon</string>
   <key>CFBundleIdentifier</key><string>com.rui.appl-daemon</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleName</key><string>ApplDaemon</string>
   <key>CFBundleDisplayName</key><string>appl-daemon</string>
   <key>CFBundlePackageType</key><string>APPL</string>

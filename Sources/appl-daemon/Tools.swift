@@ -24,6 +24,8 @@ func schema(_ props: [String: Value], _ required: [String]) -> Value {
 struct AppleTool {
     let tool: Tool
     let script: String
+
+    var capability: Capability { Capability(toolName: tool.name) }
 }
 
 let appleTools: [AppleTool] = [
@@ -242,7 +244,11 @@ let appleTools: [AppleTool] = [
 func registerAppleTools(_ server: Server) async {
     for appleTool in appleTools {
         let script = appleTool.script
+        let capability = appleTool.capability
         await server.addTool(appleTool.tool) { arguments, _ in
+            guard capability.isAvailable else {
+                return .error(capability.unavailableMessage)
+            }
             var args: [String: Any] = [:]
             for (key, value) in arguments {
                 args[key] = valueToAny(value)
@@ -258,5 +264,13 @@ func registerAppleTools(_ server: Server) async {
                 throw MCPError.internalError(String(describing: error))
             }
         }
+    }
+
+    // List only the tools whose capability is on, checked on every request.
+    await server.setHandler(for: ListTools.self) { params, _ in
+        if params.cursor != nil {
+            throw MCPError.invalidParams("Invalid cursor")
+        }
+        return ListTools.Result(tools: appleTools.filter { $0.capability.isAvailable }.map(\.tool))
     }
 }

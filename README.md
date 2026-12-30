@@ -84,18 +84,20 @@ manage_connections install  name=appl  url=http://<mac>:7433/mcp  headers.Author
 
 ## Run as a menu bar app
 
-On macOS the binary is a **menu bar app by default** (no dock icon): a status
-icon that is
+On macOS the binary is a **menu bar app by default** (no dock icon). The icon is
+dimmed while the server starts and becomes a warning triangle if it fails to bind.
 
-- ⚙️ gray while starting,
-- ✅ green when the MCP server is up (yellow if tool calls have errored),
-- ❌ red if the server failed to bind.
+The menu shows the server state, whether a token is required, the endpoint (click
+to copy), a tool-call counter, and how many apps are on and allowed.
 
-The menu shows the endpoint, a live "N tool calls · M errors" counter, and
-**Permissions (x/5)** which opens the permissions screen. On first launch the
-app probes Reminders, Notes, Calendar, Messages and Mail — each probe makes
-macOS show its Automation prompt — and opens the permissions window listing
-each app's status (granted / prompt pending / denied).
+**Settings…** has one row per app (Reminders, Notes, Calendar, Messages, Mail) with
+its on/off switch and its macOS Automation permission. Turning an app off hides its
+tools from clients and rejects calls to them, without a restart. `apple_run_jxa` has
+its own switch, and is also unavailable while any app is off, since a script could
+reach that app anyway. The switches also apply to `--no-gui` and `--stdio`.
+
+On first launch the app contacts each app that is on, so macOS shows its Automation
+prompts, and opens Settings if any permission is still missing.
 
 Build a double-clickable bundle and run it at login:
 

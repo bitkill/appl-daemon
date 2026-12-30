@@ -34,6 +34,7 @@ actor Router {
     static let idleTimeout: TimeInterval = 600
 
     private let stateless: StatelessHTTPServerTransport
+    private var statelessServer: Server?
     private var sessions: [String: Session] = [:]
     private var pendingSessions = 0
 
@@ -48,8 +49,18 @@ actor Router {
 
     /// Starts the shared stateless server and the idle-session reaper.
     func start() async throws {
-        try await makeServer().start(transport: stateless)
+        let server = await makeServer()
+        try await server.start(transport: stateless)
+        statelessServer = server
         Task { await reapIdleSessions() }
+    }
+
+    /// Tells connected clients to re-fetch the tool list (best effort).
+    func notifyToolsChanged() async {
+        let servers = [statelessServer].compactMap { $0 } + sessions.values.map(\.server)
+        for server in servers {
+            try? await server.notify(ToolListChangedNotification.message())
+        }
     }
 
     func handle(_ request: HTTPRequest) async -> HTTPResponse {
@@ -313,18 +324,8 @@ let port = [
     flag("--port", default: "\0"),
     dotEnvValue("APPL_PORT"),
 ].compactMap { $0 }.first.flatMap { Int($0) } ?? 7433
-// First non-empty source wins: --token, then APPL_TOKEN in the environment, then .env.
-let token = [
-    flag("--token", default: "\0"),
-    ProcessInfo.processInfo.environment["APPL_TOKEN"],
-    dotEnvValue("APPL_TOKEN"),
-].compactMap { $0 }.first { !$0.isEmpty }
-
-if host != "127.0.0.1" && host != "localhost" && token == nil {
-    FileHandle.standardError.write(Data(
-        "error: a token (--token, APPL_TOKEN or .env) is required when binding beyond localhost\n".utf8))
-    exit(2)
-}
+// Always set: from --token, APPL_TOKEN, .env, or the token saved in the app.
+let token: String? = AccessToken.resolve(flag: flag("--token", default: "\0")).value
 
 /// Starts the router and binds the HTTP server; returns the listening channel.
 func startHTTPServer(host: String, port: Int, token: String?, router: Router) async throws -> (channel: Channel, url: String) {

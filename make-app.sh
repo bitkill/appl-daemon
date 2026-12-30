@@ -48,6 +48,16 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
+# Sign with the stable "appl-daemon Dev" identity when it exists, so macOS keeps
+# the app's permissions across rebuilds. Otherwise fall back to ad-hoc signing.
+if security find-identity -v -p codesigning | grep -q '"appl-daemon Dev"'; then
+    codesign --force --sign "appl-daemon Dev" --identifier com.rui.appl-daemon "$APP"
+    echo "Signed with appl-daemon Dev."
+else
+    codesign --force --sign - --identifier com.rui.appl-daemon "$APP"
+    echo "Signed ad hoc. Run ./setup-signing.sh once for a stable identity."
+fi
+
 echo "Built $APP."
 echo "Config lives in ~/.config/appl-daemon.env (APPL_TOKEN, APPL_HOST, APPL_PORT), e.g.:"
 echo "  mkdir -p ~/.config && printf 'APPL_TOKEN=%s\nAPPL_HOST=0.0.0.0\nAPPL_PORT=7433\n' \"\$(openssl rand -hex 24)\" > ~/.config/appl-daemon.env"

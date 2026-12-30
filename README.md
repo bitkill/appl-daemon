@@ -96,6 +96,15 @@ tools from clients and rejects calls to them, without a restart. `apple_run_jxa`
 its own switch, and is also unavailable while any app is off, since a script could
 reach that app anyway. The switches also apply to `--no-gui` and `--stdio`.
 
+The Server section also shows whether other devices on the local network can connect:
+it checks the listening address, connects to this Mac's own network address, and reads
+the macOS firewall's rules. By default the server is on `127.0.0.1`, this Mac only; set
+`APPL_HOST=0.0.0.0` to serve the network.
+
+**Activity…** lists the last 500 tool calls, including rejected ones, with filters by
+status and capability. It records argument names but never their values, and is kept
+in memory only.
+
 On first launch the app contacts each app that is on, so macOS shows its Automation
 prompts, and opens Settings if any permission is still missing.
 

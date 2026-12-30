@@ -246,8 +246,11 @@ func registerAppleTools(_ server: Server) async {
         let script = appleTool.script
         let capability = appleTool.capability
         await server.addTool(appleTool.tool) { arguments, _ in
+            let activity = ActivityRecorder(tool: appleTool, arguments: arguments)
             guard capability.isAvailable else {
-                return .error(capability.unavailableMessage)
+                let message = capability.unavailableMessage
+                activity.rejected(message)
+                return .error(message)
             }
             var args: [String: Any] = [:]
             for (key, value) in arguments {
@@ -255,12 +258,16 @@ func registerAppleTools(_ server: Server) async {
             }
             CallStats.shared.recordCall(appleTool.tool.name)
             do {
-                return .text(try runJXA(body: script, args))
+                let output = try runJXA(body: script, args)
+                activity.succeeded()
+                return .text(output)
             } catch let error as JxaError {
                 CallStats.shared.recordError()
+                activity.failed(error.description)
                 throw MCPError.internalError(error.description)
             } catch {
                 CallStats.shared.recordError()
+                activity.failed(String(describing: error))
                 throw MCPError.internalError(String(describing: error))
             }
         }

@@ -32,10 +32,15 @@ final class AppModel {
     private(set) var switches: [Capability: Bool] = [:]
     private(set) var permissions: [Capability: PermissionState] = [:]
     private(set) var isChecking = false
+    private(set) var localNetwork: LocalNetworkState = .unknown
+    @ObservationIgnored private let host: String
+    @ObservationIgnored private let port: Int
     @ObservationIgnored var onCapabilitiesChanged: () -> Void = {}
 
-    init(endpoint: String, token: String?) {
-        self.endpoint = endpoint
+    init(host: String, port: Int, token: String?) {
+        self.host = host
+        self.port = port
+        endpoint = "http://\(host):\(port)/mcp"
         self.token = token
         for capability in Capability.allCases {
             switches[capability] = capability.isSwitchedOn
@@ -88,9 +93,18 @@ final class AppModel {
         }
     }
 
-    func copyEndpoint() {
+    /// Checks whether other devices can reach the server, once it is running.
+    func checkLocalNetwork() async {
+        guard case .running = server, localNetwork != .checking else { return }
+        localNetwork = .checking
+        localNetwork = await LocalNetwork.check(host: host, port: port)
+    }
+
+    func copyEndpoint() { copy(endpoint) }
+
+    func copy(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(endpoint, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     func copyToken() {
@@ -157,6 +171,7 @@ struct SettingsView: View {
                             .help("Copy endpoint")
                     }
                 }
+                LocalNetworkRow(model: model)
                 LabeledContent("Access token") {
                     if let token = model.token {
                         HStack(spacing: 6) {
@@ -265,6 +280,67 @@ private struct PermissionLabel: View {
     }
 }
 
+private struct LocalNetworkRow: View {
+    let model: AppModel
+
+    var body: some View {
+        let (symbol, tint, title, detail) = appearance
+        LabeledContent {
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 6) {
+                    Label(title, systemImage: symbol).labelStyle(StatusLabelStyle(tint: tint))
+                    Button("Check Again", systemImage: "arrow.clockwise") {
+                        Task { await model.checkLocalNetwork() }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .disabled(model.localNetwork == .checking)
+                    .help("Check again")
+                }
+                if case .serving(let urls, _) = model.localNetwork {
+                    ForEach(urls, id: \.self) { url in
+                        HStack(spacing: 6) {
+                            Text(url).textSelection(.enabled)
+                            Button("Copy Network Address", systemImage: "doc.on.doc") { model.copy(url) }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .help("Copy network address")
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text("Local network")
+            if let detail { Text(detail) }
+        }
+    }
+
+    private var appearance: (symbol: String, tint: Color, title: String, detail: String?) {
+        switch model.localNetwork {
+        case .unknown:
+            ("questionmark.circle", .secondary, "Not checked", nil)
+        case .checking:
+            ("ellipsis.circle", .secondary, "Checking…", nil)
+        case .thisMacOnly:
+            ("lock.fill", .secondary, "This Mac only",
+             "To let other devices connect, set APPL_HOST=0.0.0.0 in ~/.config/appl-daemon.env and reopen the app.")
+        case .noNetwork:
+            ("wifi.slash", .orange, "No network", "This Mac has no Wi-Fi or Ethernet address.")
+        case .notAnswering(let address):
+            ("xmark.circle.fill", .red, "Not answering", "The server did not answer on \(address).")
+        case .blockedByFirewall:
+            ("xmark.circle.fill", .red, "Blocked by firewall",
+             "Allow appl-daemon in System Settings > Network > Firewall > Options.")
+        case .serving(_, firewallUnsure: true):
+            ("exclamationmark.triangle.fill", .orange, "Firewall may block",
+             "The macOS firewall is on and has no rule for this app. Allow it if macOS asks.")
+        case .serving(_, firewallUnsure: false):
+            ("checkmark.circle.fill", .green, "Available",
+             "Devices on the same network can connect with the token, unless the router keeps them apart.")
+        }
+    }
+}
+
 private struct ServerStatusLabel: View {
     let state: ServerState
 
@@ -324,7 +400,7 @@ final class SettingsWindowController {
         window.title = "appl-daemon Settings"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 500, height: 690))
+        window.setContentSize(NSSize(width: 500, height: 750))
         window.center()
     }
 

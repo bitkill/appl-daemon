@@ -1,5 +1,6 @@
 // Menu bar UI for appl-daemon on macOS: status icon and menu with live
-// server state, call stats and a way into Settings (Settings.swift). First
+// server state, call stats and ways into Settings (Settings.swift) and
+// Activity (Activity.swift). First
 // launch triggers the macOS Automation prompt for each Apple app.
 //
 // Excluded on non-Apple platforms; the daemon runs headless there.
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let router = Router()
     private var statusItem: NSStatusItem?
     private var settingsWindow: SettingsWindowController?
+    private var activityWindow: ActivityWindowController?
     private let host: String
     private let port: Int
     private let token: String?
@@ -47,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.host = host
         self.port = port
         self.token = token
-        model = AppModel(endpoint: "http://\(host):\(port)/mcp", token: token)
+        model = AppModel(host: host, port: port, token: token)
         super.init()
     }
 
@@ -74,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 model.server = .failed("\(error)")
             }
             refresh()
+            await model.checkLocalNetwork()
         }
 
         // Probe each app that is on but not yet allowed (this triggers the
@@ -87,6 +90,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showSettings() {
         let controller = settingsWindow ?? SettingsWindowController(model: model)
         settingsWindow = controller
+        controller.show()
+        Task { await model.checkLocalNetwork() }
+    }
+
+    @objc private func showActivity() {
+        let controller = activityWindow ?? ActivityWindowController()
+        activityWindow = controller
         controller.show()
     }
 
@@ -160,6 +170,7 @@ extension AppDelegate: NSMenuDelegate {
         apps.badge = NSMenuItemBadge(string: "\(enabled) of \(Capability.apps.count)")
         let permissions = addAction(to: menu, "Permissions Allowed", #selector(showSettings))
         permissions.badge = NSMenuItemBadge(string: "\(model.grantedApps.count) of \(enabled)")
+        addAction(to: menu, "Activity…", #selector(showActivity))
         addAction(to: menu, "Settings…", #selector(showSettings), key: ",")
 
         menu.addItem(.separator())

@@ -170,6 +170,13 @@ remove it, delete it in the admin console.
 The helper does not upload logs to Tailscale, so it cannot join a tailnet that requires
 client logging.
 
+## Notes for agents
+
+`skills/mac-apps-mcp/` holds the working notes for building and debugging this
+daemon — architecture, per-app JXA property names and pitfalls, the Messages
+`chat.db` route, the swift-sdk server shape, permission diagnosis, and the test
+recipes (fixture databases, `node --check` on embedded scripts, the call matrix).
+
 ## Caveats
 
 - `calendar_events` returns at most 200 events, and reports `truncated` if a very

@@ -1,4 +1,3 @@
-import EventKit
 import Foundation
 
 // MARK: - Capabilities
@@ -18,7 +17,7 @@ enum Capability: String, CaseIterable, Sendable {
 
     /// What EventKit calls this app's data. Nil for apps EventKit doesn't
     /// cover, which are driven by scripts and need Automation permission.
-    var eventKitEntity: EKEntityType? {
+    var eventKitEntity: EventKitEntity? {
         switch self {
         case .reminders: .reminder
         case .calendar: .event

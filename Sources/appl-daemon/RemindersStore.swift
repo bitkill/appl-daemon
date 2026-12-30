@@ -1,6 +1,8 @@
-import EventKit
 import Foundation
 import MCP
+
+#if canImport(EventKit)
+import EventKit
 
 /// The Reminders tools, on EventKit. EventKit objects never leave the actor or
 /// live across an `await`; reminders are looked up again by id to change them.
@@ -224,3 +226,22 @@ private final class FirstResult<T: Sendable>: @unchecked Sendable {
         return pending != nil
     }
 }
+
+#else
+
+/// EventKit is macOS-only. Off it the tools still exist — so the server builds,
+/// starts and lists them — and every call explains what is missing.
+actor RemindersStore {
+    static let shared = RemindersStore()
+
+    private static let unavailable = EventKitError(
+        "Reminders is served by EventKit, which only exists on macOS.")
+
+    func lists(_ args: ToolArguments) async throws -> Value { throw Self.unavailable }
+    func list(_ args: ToolArguments) async throws -> Value { throw Self.unavailable }
+    func add(_ args: ToolArguments) throws -> Value { throw Self.unavailable }
+    func complete(_ args: ToolArguments) async throws -> Value { throw Self.unavailable }
+    func delete(_ args: ToolArguments) async throws -> Value { throw Self.unavailable }
+}
+
+#endif

@@ -1,6 +1,8 @@
-import EventKit
 import Foundation
 import MCP
+
+#if canImport(EventKit)
+import EventKit
 
 /// The Calendar tools, on EventKit.
 actor CalendarStore {
@@ -215,3 +217,21 @@ actor CalendarStore {
         }
     }
 }
+
+#else
+
+/// EventKit is macOS-only. Off it the tools still exist — so the server builds,
+/// starts and lists them — and every call explains what is missing.
+actor CalendarStore {
+    static let shared = CalendarStore()
+
+    private static let unavailable = EventKitError(
+        "Calendar is served by EventKit, which only exists on macOS.")
+
+    func calendars(_ args: ToolArguments) throws -> Value { throw Self.unavailable }
+    func events(_ args: ToolArguments) throws -> Value { throw Self.unavailable }
+    func create(_ args: ToolArguments) throws -> Value { throw Self.unavailable }
+    func delete(_ args: ToolArguments) throws -> Value { throw Self.unavailable }
+}
+
+#endif

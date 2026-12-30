@@ -1,17 +1,35 @@
-import EventKit
 import Foundation
 import MCP
+#if canImport(EventKit)
+import EventKit
+#endif
 
 // MARK: - Permission
+
+/// What EventKit calls this app's data. Platform-neutral so the whole package
+/// keeps building (and type-checking) away from macOS.
+enum EventKitEntity: Sendable {
+    case reminder
+    case event
+
+    var label: String { self == .reminder ? "Reminders" : "Calendar" }
+}
+
+#if canImport(EventKit)
+extension EventKitEntity {
+    var ekEntityType: EKEntityType { self == .reminder ? .reminder : .event }
+}
+#endif
 
 /// Reminders and Calendar access through EventKit. Unlike Automation, macOS
 /// reports the recorded decision without launching or contacting the app.
 enum EventKitAccess {
     /// Fails unless macOS has granted full access. Tools never show the prompt;
     /// only the Request Access button in Settings does.
-    static func require(_ entity: EKEntityType) throws {
-        let name = entity == .reminder ? "Reminders" : "Calendar"
-        switch EKEventStore.authorizationStatus(for: entity) {
+    static func require(_ entity: EventKitEntity) throws {
+        #if canImport(EventKit)
+        let name = entity.label
+        switch EKEventStore.authorizationStatus(for: entity.ekEntityType) {
         case .fullAccess:
             return
         case .writeOnly:
@@ -23,9 +41,12 @@ enum EventKitAccess {
         default:
             throw EventKitError("appl-daemon is not allowed to use \(name). \(fullAccessHint(entity))")
         }
+        #else
+        throw EventKitError("\(entity.label) needs EventKit, which only exists on macOS.")
+        #endif
     }
 
-    static func fullAccessHint(_ entity: EKEntityType) -> String {
+    static func fullAccessHint(_ entity: EventKitEntity) -> String {
         let pane = entity == .reminder ? "Reminders" : "Calendars"
         return "Allow full access in System Settings > Privacy & Security > \(pane)."
     }
@@ -34,8 +55,8 @@ enum EventKitAccess {
 #if canImport(AppKit)
 extension EventKitAccess {
     /// The recorded decision. Never shows a prompt.
-    static func state(_ entity: EKEntityType) -> PermissionState {
-        switch EKEventStore.authorizationStatus(for: entity) {
+    static func state(_ entity: EventKitEntity) -> PermissionState {
+        switch EKEventStore.authorizationStatus(for: entity.ekEntityType) {
         case .fullAccess: .granted
         case .denied, .restricted: .denied
         case .notDetermined: .unknown
@@ -45,8 +66,8 @@ extension EventKitAccess {
     }
 
     /// Shows the macOS prompt if no decision is recorded yet, and waits for it.
-    static func request(_ entity: EKEntityType) async -> PermissionState {
-        guard EKEventStore.authorizationStatus(for: entity) == .notDetermined else { return state(entity) }
+    static func request(_ entity: EventKitEntity) async -> PermissionState {
+        guard EKEventStore.authorizationStatus(for: entity.ekEntityType) == .notDetermined else { return state(entity) }
         do {
             let store = EKEventStore()
             _ = switch entity {

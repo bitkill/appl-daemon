@@ -275,6 +275,23 @@ func flag(_ name: String, default def: String) -> String? {
     return CommandLine.arguments[i + 1]
 }
 
+/// Value of `key` from `.env` in the current directory; nil if the file or key is missing.
+func dotEnvValue(_ key: String) -> String? {
+    guard let text = try? String(contentsOfFile: ".env", encoding: .utf8) else { return nil }
+    for raw in text.components(separatedBy: .newlines) {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        if line.isEmpty || line.hasPrefix("#") { continue }
+        guard let eq = line.firstIndex(of: "="),
+              line[..<eq].trimmingCharacters(in: .whitespaces) == key else { continue }
+        var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+        if value.count >= 2, let quote = value.first, quote == "\"" || quote == "'", value.last == quote {
+            value = String(value.dropFirst().dropLast())
+        }
+        return value
+    }
+    return nil
+}
+
 if CommandLine.arguments.contains("--stdio") {
     let server = await makeServer()
     let transport = StdioTransport()
@@ -285,11 +302,16 @@ if CommandLine.arguments.contains("--stdio") {
 
 let host = flag("--host", default: "127.0.0.1")!
 let port = Int(flag("--port", default: "7433")!) ?? 7433
-let token = flag("--token", default: "\0")
+// First non-empty source wins: --token, then APPL_TOKEN in the environment, then .env.
+let token = [
+    flag("--token", default: "\0"),
+    ProcessInfo.processInfo.environment["APPL_TOKEN"],
+    dotEnvValue("APPL_TOKEN"),
+].compactMap { $0 }.first { !$0.isEmpty }
 
-if host != "127.0.0.1" && host != "localhost" && (token?.isEmpty ?? true) {
+if host != "127.0.0.1" && host != "localhost" && token == nil {
     FileHandle.standardError.write(Data(
-        "error: --token is required when binding beyond localhost\n".utf8))
+        "error: a token (--token, APPL_TOKEN or .env) is required when binding beyond localhost\n".utf8))
     exit(2)
 }
 

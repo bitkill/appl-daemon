@@ -27,7 +27,7 @@ Arguments:
 |---|---|---|
 | `--host` | `127.0.0.1` | Bind address. `0.0.0.0` for LAN / Tailscale access |
 | `--port` | `7433` | TCP port. MCP endpoint is `http://host:port/mcp` |
-| `--token` | none | Bearer token. **Required** when binding beyond localhost |
+| `--token` | none | Bearer token. **Required** when binding beyond localhost. If omitted, read from `APPL_TOKEN` in the environment, then `.env` in the working directory (so the example above can drop `--token` when that file is present) |
 | `--stdio` | off | Run with the stdio transport instead of HTTP (for local testing) |
 
 ## Run at login (launchd)

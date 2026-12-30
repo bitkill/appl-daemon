@@ -66,7 +66,11 @@ enum MessagesStore {
         let limit = max(1, min(args.int("limit") ?? 20, 200))
 
         return try Database(path: databasePath).use { database in
-            guard let matched = try database.query(resolveChatSQL, [.text(chat)]).first else {
+            // Apple hands out participant names formatted ("+351 910 532 933")
+            // while the database stores handles unformatted ("+351910532933"),
+            // so both forms are matched.
+            let bindings: [Database.Binding] = [.text(chat), .text(compact(chat))]
+            guard let matched = try database.query(resolveChatSQL, bindings).first else {
                 throw MessagesError("No chat matching: \(chat)")
             }
             let chatID = matched["rowid"] ?? ""
@@ -80,6 +84,9 @@ enum MessagesStore {
             ]
             if let participants = matched["participants"], !participants.isEmpty {
                 result["participants"] = .array(participants.components(separatedBy: ", ").map(s))
+            }
+            if let handles = matched["handle_count"], let count = Int(handles), count > 1 {
+                result["group"] = b(true)
             }
             if messages.isEmpty {
                 result["note"] = s("No messages in this chat yet.")
@@ -116,22 +123,34 @@ enum MessagesStore {
 
     // MARK: Queries
 
-    /// The chat named by an id, a display name or a participant, most specific
-    /// match first.
+    /// A phone number or address with the formatting taken out, so a handle can
+    /// be compared however each side happens to punctuate it.
+    static func compact(_ value: String) -> String {
+        value.filter { !" -()[].".contains($0) }
+    }
+
+    /// The chat named by an id, a display name or a participant. A direct chat
+    /// with the participant wins over a group that merely contains them.
     private static let resolveChatSQL = """
         SELECT c.ROWID AS rowid,
                COALESCE(c.display_name, '') AS name,
                c.chat_identifier AS identifier,
                COALESCE((SELECT group_concat(h.id, ', ')
                          FROM chat_handle_join j JOIN handle h ON h.ROWID = j.handle_id
-                         WHERE j.chat_id = c.ROWID), '') AS participants
+                         WHERE j.chat_id = c.ROWID), '') AS participants,
+               (SELECT COUNT(*) FROM chat_handle_join j2 WHERE j2.chat_id = c.ROWID) AS handle_count
         FROM chat c
         WHERE c.chat_identifier = ?1
+           OR c.chat_identifier = ?2
            OR c.guid = ?1
+           OR c.chat_identifier LIKE '%' || ?2 || '%'
            OR COALESCE(c.display_name, '') LIKE '%' || ?1 || '%'
            OR EXISTS (SELECT 1 FROM chat_handle_join j JOIN handle h ON h.ROWID = j.handle_id
-                      WHERE j.chat_id = c.ROWID AND h.id LIKE '%' || ?1 || '%')
-        ORDER BY (c.chat_identifier = ?1) DESC, c.ROWID DESC
+                      WHERE j.chat_id = c.ROWID
+                        AND (h.id = ?1
+                             OR replace(replace(replace(replace(h.id, ' ', ''), '-', ''), '(', ''), ')', '')
+                                LIKE '%' || ?2 || '%'))
+        ORDER BY (c.chat_identifier = ?1 OR c.chat_identifier = ?2) DESC, handle_count ASC, c.ROWID DESC
         LIMIT 1
         """
 

@@ -94,7 +94,11 @@ dimmed while the server starts and becomes a warning triangle if it fails to bin
 The menu shows the server state, whether a token is required, the endpoint (click
 to copy), a tool-call counter, and how many apps are on and allowed.
 
-**Settings…** has one row per app (Reminders, Notes, Calendar, Messages, Mail) with
+**Settings…** starts with **Open at login**, which is off by default. macOS may ask you to
+allow the app in System Settings → General → Login Items. Use either this switch or the
+launchd agent above, not both, since they would compete for the port.
+
+Below it is one row per app (Reminders, Notes, Calendar, Messages, Mail) with
 its on/off switch and its macOS permission. Turning an app off hides its
 tools from clients and rejects calls to them, without a restart. `apple_run_jxa` has
 its own switch, and is also unavailable while any app is off, since a script could
@@ -123,7 +127,7 @@ Build a double-clickable bundle and run it at login:
 ./make-app.sh          # → ApplDaemon.app
 # optional config: ~/.config/appl-daemon.env with APPL_TOKEN / APPL_PORT.
 # Leave APPL_HOST out so the Settings switch controls network access.
-# move to /Applications, then System Settings → General → Login Items → add ApplDaemon.app
+# move to /Applications, open it, then turn on Settings → Open at login
 ```
 
 CLI flags still work; `--no-gui` forces the headless server (use this under

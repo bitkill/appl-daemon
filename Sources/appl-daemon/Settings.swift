@@ -37,6 +37,9 @@ final class AppModel {
     private(set) var permissions: [Capability: PermissionState] = [:]
     private(set) var isChecking = false
     private(set) var localNetwork: LocalNetworkState = .unknown
+    /// The last failed change, and the state it left. Outdated once the state differs.
+    private var loginItemFailure: (state: LoginItemState, message: String)?
+    private var loginItemRevision = 0
     @ObservationIgnored private let port: Int
     @ObservationIgnored private var serverRevision = 0
     @ObservationIgnored var onCapabilitiesChanged: () -> Void = {}
@@ -127,6 +130,33 @@ final class AppModel {
         tailnet.start()
     }
 
+    var loginItem: LoginItemState {
+        _ = loginItemRevision  // macOS does not announce changes, so views observe this.
+        return LoginItem.state
+    }
+
+    var loginItemError: String? {
+        guard let loginItemFailure, loginItemFailure.state == loginItem else { return nil }
+        return loginItemFailure.message
+    }
+
+    /// Makes views read the login item state again.
+    func refreshLoginItem() { loginItemRevision += 1 }
+
+    func setOpensAtLogin(_ on: Bool) {
+        loginItemFailure = nil
+        do {
+            try LoginItem.setOn(on)
+        } catch {
+            let state = LoginItem.state
+            // Registering can throw only because approval is missing, which has its own status.
+            if !(on && state == .needsApproval) {
+                loginItemFailure = (state, error.localizedDescription)
+            }
+        }
+        refreshLoginItem()
+    }
+
     func copyEndpoint() { copy(endpoint) }
 
     func copy(_ text: String) {
@@ -162,6 +192,8 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            GeneralSection(model: model)
+
             Section {
                 ForEach(Capability.apps, id: \.self) { AppRow(app: $0, model: model) }
             } header: {
@@ -237,6 +269,54 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 500)
         .frame(minHeight: 400)
+    }
+}
+
+private struct GeneralSection: View {
+    let model: AppModel
+
+    var body: some View {
+        let state = model.loginItem
+        Section("General") {
+            Toggle(isOn: Binding(
+                get: { state == .on || state == .needsApproval },
+                set: { model.setOpensAtLogin($0) })
+            ) {
+                Text("Open at login")
+                Text(caption(for: state))
+            }
+            .disabled(state == .notAnApp)
+            if state == .needsApproval {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        Label("Needs approval", systemImage: "clock.fill")
+                            .labelStyle(StatusLabelStyle(tint: .orange))
+                        Button("Open Login Items") { LoginItem.openSystemSettings() }.controlSize(.small)
+                    }
+                } label: {
+                    Text("Status")
+                    Text("Allow appl-daemon in System Settings > General > Login Items.")
+                }
+            }
+        }
+        // The user may be back from changing it in System Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            model.refreshLoginItem()
+        }
+    }
+
+    private func caption(for state: LoginItemState) -> String {
+        if let error = model.loginItemError {
+            return "Could not change this: \(error)"
+        }
+        return switch state {
+        case .on, .off, .needsApproval:
+            "Starts appl-daemon when you log in to this Mac."
+        case .notFound:
+            "Starts appl-daemon when you log in to this Mac. Keep the app in a fixed place, such as Applications."
+        case .notAnApp:
+            "Available only when running as ApplDaemon.app."
+        }
     }
 }
 

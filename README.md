@@ -4,7 +4,8 @@ A macOS daemon that exposes Apple **Reminders, Notes, Calendar, Messages and Mai
 as an MCP (Model Context Protocol) server over HTTP, so agents on other machines can
 read and act on your Apple apps.
 
-It speaks to the apps via JXA (`osascript -l JavaScript`), so no Xcode project,
+It uses EventKit for Reminders and Calendar, and JXA (`osascript -l JavaScript`) for
+Notes, Messages and Mail, which have no public API. No Xcode project,
 entitlements or provisioning profiles are needed — just the Swift toolchain.
 
 ## Build & run (on the Mac)
@@ -18,8 +19,10 @@ swift build -c release
 ```
 
 First run: macOS will pop one **Automation permission** prompt per app
-(Reminders, Notes, Calendar, Messages, Mail) — click Allow on each. If you miss one:
+(Notes, Messages, Mail) — click Allow on each. If you miss one:
 System Settings → Privacy & Security → Automation → appl-daemon → enable the app.
+For Reminders and Calendar, click **Request Access** in the app's Settings. A server
+started from a terminal uses the terminal app's Reminders and Calendars access instead.
 
 Arguments:
 
@@ -91,7 +94,7 @@ The menu shows the server state, whether a token is required, the endpoint (clic
 to copy), a tool-call counter, and how many apps are on and allowed.
 
 **Settings…** has one row per app (Reminders, Notes, Calendar, Messages, Mail) with
-its on/off switch and its macOS Automation permission. Turning an app off hides its
+its on/off switch and its macOS permission. Turning an app off hides its
 tools from clients and rejects calls to them, without a restart. `apple_run_jxa` has
 its own switch, and is also unavailable while any app is off, since a script could
 reach that app anyway. The switches also apply to `--no-gui` and `--stdio`.
@@ -107,8 +110,8 @@ address.
 status and capability. It records argument names but never their values, and is kept
 in memory only.
 
-On first launch the app contacts each app that is on, so macOS shows its Automation
-prompts, and opens Settings if any permission is still missing.
+On launch the app checks each app that is on, so macOS shows its Automation prompts
+for Notes, Messages and Mail, and opens Settings if any permission is still missing.
 
 Build a double-clickable bundle and run it at login:
 
@@ -126,11 +129,11 @@ CLI flag → `APPL_*` environment → `.env` in the working directory →
 
 ## Caveats
 
-- `calendar_events` walks calendars until events pass the `to` date (Calendar
-  returns them in ascending start order) and gives up after 45s, reporting
-  `skipped_calendars` / `truncated` rather than failing — Calendar scripting is
-  the flakiest of the apps, so narrow the range for big calendars.
-- Apple events (osascript) require the target app to be scriptable and, for
-  Mail/Calendar, will launch them on first use.
+- `calendar_events` returns at most 200 events, and reports `truncated` if a very
+  long range takes more than 45s.
+- `calendar_delete` without `start` deletes repeating events entirely; with `start`,
+  only the occurrence nearest to it.
+- Apple events (osascript) require the target app to be scriptable, and launch it
+  if it isn't running.
 - Reading Messages chat history and sending both go through the Messages app
   itself; keep it logged in.

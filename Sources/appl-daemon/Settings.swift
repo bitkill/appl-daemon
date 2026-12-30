@@ -1,4 +1,4 @@
-// The Settings window: per-app switches and Automation permissions, plus
+// The Settings window: per-app switches and macOS permissions, plus
 // server details. SwiftUI hosted in an NSWindow.
 
 #if canImport(AppKit)
@@ -14,10 +14,11 @@ enum ServerState {
 }
 
 enum PermissionState: Equatable, Sendable {
+    /// Not checked, or macOS has no decision recorded yet.
     case unknown
     case checking
     case granted
-    /// The probe timed out, usually because macOS is still showing its prompt.
+    /// macOS needs the user to answer its prompt.
     case pendingPrompt
     case denied
     case failed(String)
@@ -47,9 +48,9 @@ final class AppModel {
         for capability in Capability.allCases {
             switches[capability] = capability.isSwitchedOn
         }
+        // Permissions are read from macOS when checked, never from saved values.
         for app in Capability.apps {
-            let granted = UserDefaults.standard.bool(forKey: permKey(app.rawValue))
-            permissions[app] = granted ? .granted : .unknown
+            permissions[app] = .unknown
         }
     }
 
@@ -68,33 +69,21 @@ final class AppModel {
     var grantedApps: [Capability] { enabledApps.filter { permissions[$0] == .granted } }
     var allAppsOn: Bool { enabledApps.count == Capability.apps.count }
 
-    /// Contacts each app in turn. macOS shows its Automation prompt the
-    /// first time, and the app may launch.
-    func check(_ apps: [Capability]) async {
+    /// Asks macOS for each app's permission in turn. For Reminders and Calendar
+    /// this only reads the recorded decision, unless `requestingAccess`. For the
+    /// other apps macOS shows its Automation prompt when no answer is recorded
+    /// yet, and the app is launched if needed.
+    func check(_ apps: [Capability], requestingAccess: Bool = false) async {
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }
         for app in apps {
             permissions[app] = .checking
-            let result = await Task.detached { Self.probe(app) }.value
-            permissions[app] = result
-            // A timeout says nothing either way, so it keeps the saved value.
-            if result != .pendingPrompt {
-                UserDefaults.standard.set(result == .granted, forKey: permKey(app.rawValue))
+            permissions[app] = if let entity = app.eventKitEntity {
+                requestingAccess ? await EventKitAccess.request(entity) : EventKitAccess.state(entity)
+            } else {
+                await Task.detached { AutomationPermission.check(app) }.value
             }
-        }
-    }
-
-    private nonisolated static func probe(_ app: Capability) -> PermissionState {
-        do {
-            try probeApp(app.rawValue)
-            return .granted
-        } catch JxaError.timedOut {
-            return .pendingPrompt
-        } catch {
-            // -1743 is errAEEventNotPermitted.
-            let message = "\(error)".trimmingCharacters(in: .whitespacesAndNewlines)
-            return message.contains("-1743") ? .denied : .failed(message)
         }
     }
 
@@ -128,9 +117,15 @@ final class AppModel {
     }
 }
 
+/// Opens the Privacy & Security pane that holds the app's permission.
 @MainActor
-func openAutomationSettings() {
-    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+private func openPrivacySettings(for app: Capability) {
+    let pane = switch app {
+    case .reminders: "Privacy_Reminders"
+    case .calendar: "Privacy_Calendars"
+    default: "Privacy_Automation"
+    }
+    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
         NSWorkspace.shared.open(url)
     }
 }
@@ -147,17 +142,17 @@ struct SettingsView: View {
                 ForEach(Capability.apps, id: \.self) { AppRow(app: $0, model: model) }
             } header: {
                 Text("Apps")
-                Text("Choose what MCP clients can use. macOS also has to allow Automation for each app.")
+                Text("Choose what MCP clients can use. macOS also has to allow access to each app.")
             } footer: {
                 HStack {
-                    Button("Open Automation Settings…", action: openAutomationSettings)
+                    Button("Open Automation Settings…") { openPrivacySettings(for: .scripting) }
                     Spacer()
                     if model.isChecking { ProgressView().controlSize(.small) }
                     Button("Check Permissions") {
                         Task { await model.check(model.enabledApps) }
                     }
                     .disabled(model.isChecking || model.enabledApps.isEmpty)
-                    .help("Contacts each app that is on. Apps may open briefly.")
+                    .help("Checks each app that is on. Notes, Messages and Mail may open in the background.")
                 }
             }
 
@@ -254,17 +249,24 @@ private struct AppRow: View {
         case .granted, .checking:
             EmptyView()
         case .denied:
-            Button("Open Settings…", action: openAutomationSettings).controlSize(.small)
+            settingsButton
             checkButton("Check Again")
         case .unknown:
-            checkButton("Request Access")
+            checkButton("Request Access", requestingAccess: true)
+        case .failed where app.eventKitEntity != nil:
+            settingsButton
+            checkButton("Check Again")
         case .pendingPrompt, .failed:
             checkButton("Check Again")
         }
     }
 
-    private func checkButton(_ title: String) -> some View {
-        Button(title) { Task { await model.check([app]) } }
+    private var settingsButton: some View {
+        Button("Open Settings…") { openPrivacySettings(for: app) }.controlSize(.small)
+    }
+
+    private func checkButton(_ title: String, requestingAccess: Bool = false) -> some View {
+        Button(title) { Task { await model.check([app], requestingAccess: requestingAccess) } }
             .controlSize(.small)
             .disabled(model.isChecking)
     }
@@ -285,7 +287,7 @@ private struct PermissionLabel: View {
 
     private var appearance: (String, Color, String) {
         switch state {
-        case .unknown: ("questionmark.circle", .secondary, "Permission not checked")
+        case .unknown: ("questionmark.circle", .secondary, "Access not requested or checked yet")
         case .checking: ("ellipsis.circle", .secondary, "Checking…")
         case .granted: ("checkmark.circle.fill", .green, "Allowed")
         case .pendingPrompt: ("clock.fill", .orange, "No answer yet. Look for a macOS prompt.")
@@ -442,15 +444,7 @@ private struct StatusLabelStyle: LabelStyle {
 extension Capability {
     /// The Apple app's own icon.
     @MainActor fileprivate var icon: NSImage {
-        let bundleID: String
-        switch self {
-        case .reminders: bundleID = "com.apple.reminders"
-        case .notes: bundleID = "com.apple.Notes"
-        case .calendar: bundleID = "com.apple.iCal"
-        case .messages: bundleID = "com.apple.MobileSMS"
-        case .mail: bundleID = "com.apple.mail"
-        case .scripting: bundleID = "com.apple.ScriptEditor2"
-        }
+        let bundleID = bundleID ?? "com.apple.ScriptEditor2"
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
             return NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage()
         }

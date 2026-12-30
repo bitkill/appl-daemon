@@ -30,6 +30,10 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>appl-daemon needs Automation access to Reminders, Notes, Calendar, Messages and Mail so they can be controlled remotely via MCP.</string>
+  <key>NSRemindersFullAccessUsageDescription</key>
+  <string>appl-daemon needs full access to Reminders so MCP clients can read and change your reminders.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>appl-daemon needs full access to Calendar so MCP clients can read and change your events.</string>
 </dict>
 </plist>
 EOF

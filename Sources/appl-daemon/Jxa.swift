@@ -8,7 +8,7 @@ import MCP
 // `main(a)`, and returns either a JS object (stringified by the trampoline)
 // or a string.
 
-enum JxaError: Swift.Error, CustomStringConvertible {
+enum JxaError: LocalizedError, CustomStringConvertible {
     case failed(String)
     case timedOut
 
@@ -18,6 +18,8 @@ enum JxaError: Swift.Error, CustomStringConvertible {
         case .timedOut: return "osascript timed out (the target app may be showing a permission prompt — check System Settings → Privacy & Security → Automation)"
         }
     }
+
+    var errorDescription: String? { description }
 }
 
 /// Shared helpers injected into every JXA script.

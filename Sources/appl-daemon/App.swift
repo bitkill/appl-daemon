@@ -1,7 +1,7 @@
 // Menu bar UI for appl-daemon on macOS: status icon and menu with live
 // server state, call stats and ways into Settings (Settings.swift) and
 // Activity (Activity.swift). First
-// launch triggers the macOS Automation prompt for each Apple app.
+// launch triggers the macOS Automation prompt for Notes, Messages and Mail.
 //
 // Excluded on non-Apple platforms; the daemon runs headless there.
 
@@ -18,20 +18,6 @@ final class ChannelBox: @unchecked Sendable {
     static let shared = ChannelBox()
     var channel: Channel?
     var connections: NetworkConnections?
-}
-
-// MARK: - Permissions model
-
-func permKey(_ app: String) -> String { "perm.\(app)" }
-
-func probeScript(_ app: String) -> String {
-    "function main(a) { return Application('\(app)').name(); }"
-}
-
-/// Talks to an app once; the first-ever call makes macOS show the
-/// Automation permission prompt. Throws on denial or timeout.
-func probeApp(_ app: String, timeout: TimeInterval = 25) throws {
-    _ = try runJXA(body: probeScript(app), [:], timeout: timeout)
 }
 
 // MARK: - Menu bar app
@@ -75,10 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await model.checkLocalNetwork()
         }
 
-        // Probe each app that is on but not yet allowed (this triggers the
-        // macOS prompts), then open Settings if any is still missing.
+        // Check the permission of each app that is on (this shows the
+        // Automation prompts, but not the Reminders and Calendar ones), then
+        // open Settings if any is still missing.
         Task {
-            await model.check(model.enabledApps.filter { model.permissions[$0] != .granted })
+            await model.check(model.enabledApps)
             if model.grantedApps.count < model.enabledApps.count { showSettings() }
         }
     }

@@ -1,3 +1,4 @@
+import EventKit
 import Foundation
 
 // MARK: - Capabilities
@@ -14,6 +15,29 @@ enum Capability: String, CaseIterable, Sendable {
 
     /// The capabilities backed by a single Apple app.
     static let apps = allCases.filter { $0 != .scripting }
+
+    /// What EventKit calls this app's data. Nil for apps EventKit doesn't
+    /// cover, which are driven by scripts and need Automation permission.
+    var eventKitEntity: EKEntityType? {
+        switch self {
+        case .reminders: .reminder
+        case .calendar: .event
+        case .notes, .messages, .mail, .scripting: nil
+        }
+    }
+
+    /// The app's bundle identifier, for its icon and its Automation permission.
+    /// Nil for custom scripts, which are not tied to one app.
+    var bundleID: String? {
+        switch self {
+        case .reminders: "com.apple.reminders"
+        case .notes: "com.apple.Notes"
+        case .calendar: "com.apple.iCal"
+        case .messages: "com.apple.MobileSMS"
+        case .mail: "com.apple.mail"
+        case .scripting: nil
+        }
+    }
 
     /// Tools are grouped by name prefix ("notes_list" → Notes). Anything
     /// unrecognized counts as scripting, the most restricted group.

@@ -26,6 +26,18 @@ actor RemindersStore {
             due = reminder.dueDateComponents.flatMap { ($0.calendar ?? .current).date(from: $0) }
             notes = reminder.notes ?? ""
         }
+
+        /// A reminder as the tools return it.
+        func value(listName: String) -> Value {
+            .object([
+                "list": s(listName),
+                "id": s(id),
+                "name": s(title),
+                "completed": b(isCompleted),
+                "due_date": isoValue(due),
+                "notes": s(notes),
+            ])
+        }
     }
 
     private struct List: Sendable {
@@ -58,15 +70,8 @@ actor RemindersStore {
         let includeCompleted = args.bool("include_completed")
         let byList = Dictionary(grouping: try await items(in: lists), by: \.listID)
         return .array(lists.flatMap { list in
-            (byList[list.id] ?? []).filter { includeCompleted || !$0.isCompleted }.map { item in
-                .object([
-                    "list": s(list.name),
-                    "id": s(item.id),
-                    "name": s(item.title),
-                    "completed": b(item.isCompleted),
-                    "due_date": isoValue(item.due),
-                    "notes": s(item.notes),
-                ])
+            (byList[list.id] ?? []).filter { includeCompleted || !$0.isCompleted }.map {
+                $0.value(listName: list.name)
             }
         })
     }
@@ -92,22 +97,51 @@ actor RemindersStore {
         reminder.title = title
         reminder.notes = args.string("notes")
         reminder.calendar = target
-        if let due {
-            // EventKit requires Gregorian components, whatever the system calendar.
-            let gregorian = Calendar(identifier: .gregorian)
-            let fields: Set<Calendar.Component> =
-                due.isDateOnly ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute, .second]
-            var components = gregorian.dateComponents(fields, from: due.date)
-            components.calendar = gregorian
-            components.timeZone = gregorian.timeZone
-            reminder.dueDateComponents = components
-            // EventKit doesn't notify at the due time without an alarm.
-            if !due.isDateOnly { reminder.addAlarm(EKAlarm(absoluteDate: due.date)) }
-        }
+        if let due { Self.setDue(due, on: reminder) }
         try store.save(reminder, commit: true)
         return .object([
             "ok": b(true), "id": s(reminder.calendarItemIdentifier), "name": s(title), "list": s(target.title),
         ])
+    }
+
+    /// Changes only the fields that were passed.
+    func update(_ args: ToolArguments) throws -> Value {
+        let id = try args.require("id")
+        if args.isEmptyString("title") { throw EventKitError("title cannot be empty") }
+        let title = args.string("title")
+        let notes = args.isEmptyString("notes") ? "" : args.string("notes")
+        let clearDue = args.isEmptyString("due_date")
+        let due = try args.date("due_date")
+        let completed = try args.optionalBool("completed")
+        let listName = args.string("list")
+        guard title != nil || notes != nil || clearDue || due != nil || completed != nil || listName != nil else {
+            throw EventKitError("Nothing to update: pass at least one of title, notes, due_date, completed or list")
+        }
+
+        let store = try store()
+        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder else {
+            throw EventKitError("No reminder with id: \(id)")
+        }
+        var target: EKCalendar?
+        if let listName {
+            let lists = store.calendars(for: .reminder)
+            target = lists.first { $0.title == listName } ?? lists.first { $0.calendarIdentifier == listName }
+            if target == nil { throw Self.noList(listName) }
+        }
+
+        do {
+            if let title { reminder.title = title }
+            if let notes { reminder.notes = notes.isEmpty ? nil : notes }
+            if clearDue || due != nil { Self.setDue(due, on: reminder) }
+            // Completing again would move the completion date.
+            if let completed, completed != reminder.isCompleted { reminder.isCompleted = completed }
+            if let target { reminder.calendar = target }
+            try store.save(reminder, commit: true)
+        } catch {
+            store.reset()
+            throw error
+        }
+        return Item(reminder).value(listName: reminder.calendar?.title ?? "")
     }
 
     func complete(_ args: ToolArguments) async throws -> Value {
@@ -140,6 +174,28 @@ actor RemindersStore {
     }
 
     // MARK: Helpers
+
+    /// Sets or removes the due date, along with the alarm at the due time.
+    /// Other alarms stay.
+    private static func setDue(_ due: ISODate?, on reminder: EKReminder) {
+        if reminder.dueDateComponents?.hour != nil, let oldDue = Item(reminder).due {
+            for alarm in reminder.alarms ?? [] where alarm.absoluteDate == oldDue { reminder.removeAlarm(alarm) }
+        }
+        guard let due else {
+            reminder.dueDateComponents = nil
+            return
+        }
+        // EventKit requires Gregorian components, whatever the system calendar.
+        let gregorian = Calendar(identifier: .gregorian)
+        let fields: Set<Calendar.Component> =
+            due.isDateOnly ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute, .second]
+        var components = gregorian.dateComponents(fields, from: due.date)
+        components.calendar = gregorian
+        components.timeZone = gregorian.timeZone
+        reminder.dueDateComponents = components
+        // EventKit doesn't notify at the due time without an alarm.
+        if !due.isDateOnly { reminder.addAlarm(EKAlarm(absoluteDate: due.date)) }
+    }
 
     /// Every list, or those with exactly this name.
     private func matchingLists(_ name: String?) throws -> [List] {
@@ -240,6 +296,7 @@ actor RemindersStore {
     func lists(_ args: ToolArguments) async throws -> Value { throw Self.unavailable }
     func list(_ args: ToolArguments) async throws -> Value { throw Self.unavailable }
     func add(_ args: ToolArguments) throws -> Value { throw Self.unavailable }
+    func update(_ args: ToolArguments) throws -> Value { throw Self.unavailable }
     func complete(_ args: ToolArguments) async throws -> Value { throw Self.unavailable }
     func delete(_ args: ToolArguments) async throws -> Value { throw Self.unavailable }
 }

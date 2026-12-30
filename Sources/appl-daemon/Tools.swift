@@ -75,6 +75,19 @@ let appleTools: [AppleTool] = [
         action: .eventKit { try await RemindersStore.shared.add($0) }),
     AppleTool(
         tool: Tool(
+            name: "reminders_update",
+            description: "Update one reminder by id. Fields not passed stay unchanged; pass at least one besides id. An empty string clears notes or due_date. Returns the updated reminder in the same shape as a reminders_list item. Dates must be ISO-8601.",
+            inputSchema: schema([
+                "id": prop("string", "Reminder id, from reminders_list or reminders_add"),
+                "title": prop("string", "New title; cannot be empty"),
+                "notes": prop("string", "New notes/body text, replacing the old; empty string clears the notes"),
+                "due_date": prop("string", "New due date, ISO-8601, e.g. 2027-01-05T09:00:00; empty string removes the due date"),
+                "completed": prop("boolean", "true marks the reminder complete, false reopens it"),
+                "list": prop("string", "Move to this list, by name or id"),
+            ], ["id"])),
+        action: .eventKit { try await RemindersStore.shared.update($0) }),
+    AppleTool(
+        tool: Tool(
             name: "reminders_complete",
             description: "Mark open reminder(s) complete. Matches reminders whose title contains the given string, case-insensitive; use `list` to disambiguate.",
             inputSchema: schema([
@@ -130,6 +143,17 @@ let appleTools: [AppleTool] = [
         action: .jxa(notesAppendScript)),
     AppleTool(
         tool: Tool(
+            name: "notes_update",
+            description: "Change one note (matched by id or title substring): rename it, replace its text, or move it to another folder. Pass at least one of title, body or folder; the rest stays unchanged. WARNING: body rewrites the note's whole content, which drops formatting and can drop attachments and tables; use notes_append to add text. Fails without changing anything if no note or several notes match, or the folder does not exist. Returns the note's id (null if the move changed it), name and folder.",
+            inputSchema: schema([
+                "note": prop("string", "Note id or title substring; a substring must match only one note"),
+                "title": prop("string", "New title; cannot be empty"),
+                "body": prop("string", "New note text (plain text, line breaks preserved), without the title, replacing all the old text; empty string leaves only the title"),
+                "folder": prop("string", "Move to this folder, by name or id"),
+            ], ["note"])),
+        action: .jxa(notesUpdateScript)),
+    AppleTool(
+        tool: Tool(
             name: "notes_delete",
             description: "Delete a note (matched by id or title substring).",
             inputSchema: schema([
@@ -169,6 +193,27 @@ let appleTools: [AppleTool] = [
                 "all_day": prop("boolean", "All-day event (default false)"),
             ], ["title", "start", "end"])),
         action: .eventKit { try await CalendarStore.shared.create($0) }),
+    AppleTool(
+        tool: Tool(
+            name: "calendar_update",
+            description: "Change one calendar event, found by id, or by match_title and near. title, location, notes, start, end and all_day are the new values; pass at least one, and the rest stay unchanged. An empty string clears location or notes. A new start without end keeps the event's length. Of a repeating event, the occurrence nearest to near is changed, or with span futureEvents, that one and all later ones. Fails without changing anything if several events match. Returns the updated event in the same shape as a calendar_events item. Dates must be ISO-8601.",
+            inputSchema: schema([
+                "id": prop("string", "Event id, from calendar_events or calendar_create"),
+                "match_title": prop("string", "Substring of the event's current title, instead of id; needs near"),
+                "near": prop("string", "ISO-8601 date within a day of the event's current start; required for repeating events and with match_title"),
+                "calendar": prop("string", "Restrict to this calendar"),
+                "span": .object([
+                    "type": s("string"), "enum": .array([s("thisEvent"), s("futureEvents")]),
+                    "description": s("For repeating events: change only this occurrence (thisEvent, the default) or also all later ones (futureEvents)"),
+                ]),
+                "title": prop("string", "New title; cannot be empty"),
+                "location": prop("string", "New location; empty string clears it"),
+                "notes": prop("string", "New notes/description, replacing the old; empty string clears them"),
+                "start": prop("string", "New start, ISO-8601"),
+                "end": prop("string", "New end, ISO-8601"),
+                "all_day": prop("boolean", "Make it an all-day event or a timed one; false needs start and end if it is all-day now"),
+            ], [])),
+        action: .eventKit { try await CalendarStore.shared.update($0) }),
     AppleTool(
         tool: Tool(
             name: "calendar_delete",
@@ -234,6 +279,34 @@ let appleTools: [AppleTool] = [
                 "limit": prop("integer", "Max messages (default 20)"),
             ], ["query"])),
         action: .jxa(mailSearchScript)),
+    AppleTool(
+        tool: Tool(
+            name: "mail_mark",
+            description: "Mark one email read or unread, and/or flag or unflag it. Pass at least one of read and flagged. Returns the message's resulting state.",
+            inputSchema: schema([
+                "message_id": prop("integer", "Message id, from mail_unread / mail_search"),
+                "read": prop("boolean", "true marks it read, false unread"),
+                "flagged": prop("boolean", "true flags it, false removes the flag"),
+            ], ["message_id"])),
+        action: .jxa(mailMarkScript)),
+    AppleTool(
+        tool: Tool(
+            name: "mail_move",
+            description: "Move one email to another mailbox, e.g. to archive or file it. Returns its new mailbox and account. message_id in the result is the id before the move; Mail can give the message a new one.",
+            inputSchema: schema([
+                "message_id": prop("integer", "Message id, from mail_unread / mail_search"),
+                "mailbox": prop("string", "Destination mailbox name, e.g. Archive; if it does not exist, the error lists the account's mailboxes"),
+                "account": prop("string", "Account name of the destination mailbox; omit for the message's own account"),
+            ], ["message_id", "mailbox"])),
+        action: .jxa(mailMoveScript)),
+    AppleTool(
+        tool: Tool(
+            name: "mail_delete",
+            description: "Move one email to its account's Trash. Never deletes permanently: it can be undone in Mail by moving the message out of Trash, until Trash is emptied. Fails if the message is already in Trash. message_id in the result is the id before the move; Mail can give the message a new one.",
+            inputSchema: schema([
+                "message_id": prop("integer", "Message id, from mail_unread / mail_search"),
+            ], ["message_id"])),
+        action: .jxa(mailDeleteScript)),
     AppleTool(
         tool: Tool(
             name: "mail_send",

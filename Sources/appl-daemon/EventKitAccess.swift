@@ -116,6 +116,19 @@ struct ToolArguments: Sendable {
         }
     }
 
+    /// Nil when missing, so a tool can tell "leave unchanged" from false.
+    func optionalBool(_ key: String) throws -> Bool? {
+        switch values[key] {
+        case nil, .null: return nil
+        case .bool(let flag): return flag
+        case .string(let text) where ["true", "false"].contains(text.lowercased()): return text.lowercased() == "true"
+        default: throw EventKitError("\(key) must be true or false")
+        }
+    }
+
+    /// Whether the client passed "", which some tools take as "clear this field".
+    func isEmptyString(_ key: String) -> Bool { values[key] == .string("") }
+
     func int(_ key: String) -> Int? {
         switch values[key] {
         case .int(let number): number

@@ -66,20 +66,25 @@ launchctl load ~/Library/LaunchAgents/com.rui.appl-daemon.plist
 
 **Reminders** — `reminders_lists`, `reminders_list` (filter by list / include
 completed), `reminders_add` (list, title, notes, due_date ISO-8601),
-`reminders_complete`, `reminders_delete` (both match by title substring).
+`reminders_update` (by id: title, notes, due_date ISO-8601, completed, list; an
+empty string clears notes or due_date), `reminders_complete`, `reminders_delete` (both
+match by title substring).
 
 **Notes** — `notes_folders`, `notes_list` (folder, search, limit),
 `notes_create` (title, body, folder), `notes_append`, `notes_search`,
-`notes_delete`.
+`notes_update` (by id or title: new title, body, folder), `notes_delete`.
 
 **Calendar** — `calendar_calendars`, `calendar_events` (from/to ISO-8601,
-defaults last 24h → next 7 days), `calendar_create`, `calendar_delete`.
+defaults last 24h → next 7 days), `calendar_create`, `calendar_update`
+(by id, or match_title + near: new title, location, notes, start, end, all_day; an
+empty string clears location or notes), `calendar_delete`.
 
 **Messages** — `messages_chats`, `messages_read` (chat id, participant name or
 phone), `messages_send` (to = phone number or chat name).
 
 **Mail** — `mail_unread`, `mail_read` (message id), `mail_send`,
-`mail_search` (subject contains).
+`mail_search` (subject contains), `mail_mark` (read, flagged), `mail_move` (mailbox,
+account), `mail_delete` (moves to Trash).
 
 **Escape hatch** — `apple_run_jxa` runs an arbitrary JXA snippet for anything
 the typed tools don't cover; return `JSON.stringify(...)` from `main(a)`.
@@ -171,6 +176,10 @@ client logging.
   long range takes more than 45s.
 - `calendar_delete` without `start` deletes repeating events entirely; with `start`,
   only the occurrence nearest to it.
+- `calendar_update` needs `near` for repeating events, and changes only the occurrence
+  nearest to it unless `span` is `futureEvents`.
+- `notes_update` with `body` rewrites the whole note, which can drop attachments and
+  tables.
 - Apple events (osascript) require the target app to be scriptable, and launch it
   if it isn't running.
 - Listing chats and sending go through the Messages app itself; keep it logged in.

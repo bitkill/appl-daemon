@@ -87,6 +87,69 @@ function main(a) {
 }
 """
 
+let notesUpdateScript = """
+function main(a) {
+    const given = function(k) { return a[k] !== undefined && a[k] !== null; };
+    if (!a.note) err('note (id or title substring) is required');
+    if (!given('title') && !given('body') && !given('folder')) {
+        err('Nothing to update: pass at least one of title, body or folder');
+    }
+    if (given('title') && !String(a.title).trim()) err('title cannot be empty');
+    if (given('folder') && !a.folder) err('folder cannot be empty');
+
+    const Notes = Application('Notes');
+    const folders = Notes.folders();
+    let dest = null;
+    if (given('folder')) {
+        let m = folders.filter(function(f){ return f.id() === a.folder; });
+        if (!m.length) m = folders.filter(function(f){ return f.name() === a.folder; });
+        if (!m.length) err('No Notes folder named: ' + a.folder);
+        if (m.length > 1) err('Nothing was changed; pass the folder id, since there are several folders named: ' + a.folder);
+        dest = m[0];
+    }
+
+    // An id wins over titles. Titles must match one note, since this overwrites it.
+    const needle = String(a.note).toLowerCase();
+    const byTitle = {};
+    let id = null;
+    for (const f of folders) {
+        const ids = f.notes.id(), names = f.notes.name();
+        for (let i = 0; i < ids.length; i++) {
+            if (ids[i] === String(a.note)) id = ids[i];
+            else if (String(names[i]).toLowerCase().indexOf(needle) !== -1) byTitle[ids[i]] = true;
+        }
+    }
+    if (!id) {
+        const hits = Object.keys(byTitle);
+        if (!hits.length) err('No note matching: ' + a.note);
+        if (hits.length > 1) err('Nothing was changed; pass the note id, since there are ' + hits.length + ' notes matching: ' + a.note);
+        id = hits[0];
+    }
+    const note = Notes.notes.byId(id);
+    if (note.passwordProtected()) err('The note is locked with a password, so it cannot be changed');
+
+    if (given('body')) {
+        // The first line of the body is the note's title.
+        const title = given('title') ? a.title : note.name();
+        note.body = '<div><h1>' + esc(title) + '</h1></div>' + textToHtml(a.body);
+    } else if (given('title')) {
+        note.name = String(a.title);
+    }
+    const result = { ok: true, id: id, name: note.name(), folder: note.container().name() };
+    if (dest && note.container().id() !== dest.id()) {
+        try {
+            Notes.move(note, {to: dest});
+        } catch (e) {
+            err((given('body') || given('title') ? 'The note was edited but not moved: ' : 'The note was not moved: ') + e.message);
+        }
+        result.folder = dest.name();
+        // A move to another account can give the note a new id.
+        try { if (!Notes.notes.byId(id).exists()) result.id = null; } catch (e) { result.id = null; }
+    }
+    return result;
+}
+"""
+
 let notesDeleteScript = """
 function main(a) {
     if (!a.note) err('note (id or title substring) is required');
@@ -225,6 +288,101 @@ function main(a) {
         }
     }
     return out.slice(0, limit);
+}
+"""
+
+/// Shared by the scripts that change a message.
+private let mailFindMessage = """
+function findMessage(Mail, a) {
+    if (!a.message_id) err('message_id is required');
+    const wanted = Number(a.message_id);
+    if (!Number.isInteger(wanted)) err('message_id must be an integer');
+    for (const acc of Mail.accounts()) {
+        for (const mb of acc.mailboxes()) {
+            const hits = mb.messages.whose({id: wanted})();
+            if (hits.length) return { message: hits[0], mailbox: mb, account: acc };
+        }
+    }
+    err('No message with id ' + a.message_id);
+}
+
+"""
+
+let mailMarkScript = mailFindMessage + """
+function main(a) {
+    const given = function(k) {
+        if (a[k] === undefined || a[k] === null) return false;
+        if (typeof a[k] !== 'boolean') err(k + ' must be true or false');
+        return true;
+    };
+    const setRead = given('read'), setFlagged = given('flagged');
+    if (!a.message_id) err('message_id is required');
+    if (!setRead && !setFlagged) err('Nothing to update: pass read, flagged or both');
+    const found = findMessage(Application('Mail'), a);
+    const m = found.message;
+    if (setRead) m.readStatus = a.read;
+    // Flagging again could reset the flag's color.
+    if (setFlagged && m.flaggedStatus() !== a.flagged) m.flaggedStatus = a.flagged;
+    return {
+        id: m.id(),
+        subject: m.subject(),
+        read: m.readStatus(),
+        flagged: m.flaggedStatus(),
+        mailbox: found.mailbox.name(),
+        account: found.account.name()
+    };
+}
+"""
+
+let mailMoveScript = mailFindMessage + """
+function main(a) {
+    if (!a.message_id) err('message_id is required');
+    if (!a.mailbox) err('mailbox is required');
+    const Mail = Application('Mail');
+    const found = findMessage(Mail, a);
+    let acc = found.account;
+    if (a.account) {
+        const accounts = Mail.accounts().filter(function(x){ return x.name() === a.account; });
+        if (!accounts.length) err('No Mail account named: ' + a.account);
+        if (accounts.length > 1) err('Nothing was moved; there are several Mail accounts named: ' + a.account);
+        acc = accounts[0];
+    }
+    const boxes = acc.mailboxes();
+    const m = boxes.filter(function(x){ return x.name() === a.mailbox; });
+    if (!m.length) {
+        err('The account has no mailbox named: ' + a.mailbox + ' (it has: ' +
+            boxes.map(function(x){ return x.name(); }).join(', ') + ')');
+    }
+    if (m.length > 1) err('Nothing was moved; the account has several mailboxes named: ' + a.mailbox);
+    const result = {
+        ok: true, message_id: found.message.id(), subject: found.message.subject(),
+        mailbox: m[0].name(), account: acc.name()
+    };
+    if (acc.id() !== found.account.id() || m[0].name() !== found.mailbox.name()) {
+        Mail.move(found.message, {to: m[0]});
+    }
+    return result;
+}
+"""
+
+// Moves to Trash instead of using Mail's delete command, which can erase a
+// message for good, depending on the account's settings and where it is.
+let mailDeleteScript = mailFindMessage + """
+function main(a) {
+    if (!a.message_id) err('message_id is required');
+    const Mail = Application('Mail');
+    const found = findMessage(Mail, a);
+    const accountID = found.account.id();
+    const trash = Mail.trashMailbox.mailboxes().filter(function(x){ return x.account.id() === accountID; });
+    if (trash.length !== 1) err('Nothing was deleted; could not find the Trash mailbox of the account');
+    const name = trash[0].name();
+    if (found.mailbox.name() === name) err('The message is already in Trash');
+    const result = {
+        ok: true, message_id: found.message.id(), subject: found.message.subject(),
+        mailbox: name, account: found.account.name()
+    };
+    Mail.move(found.message, {to: found.account.mailboxes.byName(name)});
+    return result;
 }
 """
 

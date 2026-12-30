@@ -25,6 +25,12 @@ System Settings → Privacy & Security → Automation → appl-daemon → enable
 For Reminders and Calendar, click **Request Access** in the app's Settings. A server
 started from a terminal uses the terminal app's Reminders and Calendars access instead.
 
+`messages_read` reads the Messages database, which needs **Full Disk Access**. Settings
+shows whether it is granted and opens the right pane: add `ApplDaemon.app` there and turn
+it on, then reopen the app if macOS asks. A server started from a terminal needs the
+terminal app to have it instead. The app is ad hoc signed, so after a rebuild you may have
+to remove it from the list and add it again.
+
 Arguments:
 
 | Flag | Default | Meaning |
@@ -167,5 +173,5 @@ client logging.
   only the occurrence nearest to it.
 - Apple events (osascript) require the target app to be scriptable, and launch it
   if it isn't running.
-- Reading Messages chat history and sending both go through the Messages app
-  itself; keep it logged in.
+- Listing chats and sending go through the Messages app itself; keep it logged in.
+  `messages_read` reads its database directly.

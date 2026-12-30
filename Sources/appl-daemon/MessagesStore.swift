@@ -23,6 +23,42 @@ enum MessagesStore {
         reopen the app.
         """
 
+    // MARK: Access
+
+    enum Access: Equatable, Sendable {
+        case readable
+        /// macOS refused, which is what a missing Full Disk Access looks like.
+        case notPermitted
+        /// There is no database, so nothing shows whether access is allowed.
+        case missing
+        case failed(String)
+    }
+
+    /// Whether `read` could open the database now. Opens and closes it without
+    /// running a query.
+    static func checkAccess() -> Access {
+        let path = databasePath
+        let (status, handle) = Database.open(path: path)
+        let message = String(cString: sqlite3_errmsg(handle))
+        sqlite3_close_v2(handle)
+        switch status {
+        case SQLITE_OK: return .readable
+        case SQLITE_AUTH, SQLITE_PERM: return .notPermitted
+        default: break
+        }
+        // SQLite reports most other failures alike, so ask the system for the reason.
+        let descriptor = open(path, O_RDONLY)
+        guard descriptor < 0 else {
+            close(descriptor)
+            return .failed(message)
+        }
+        return switch errno {
+        case EPERM, EACCES: .notPermitted
+        case ENOENT: .missing
+        default: .failed(message)
+        }
+    }
+
     // MARK: Tool
 
     static func read(_ args: ToolArguments) async throws -> Value {
@@ -167,10 +203,16 @@ private final class Database {
 
     private let handle: OpaquePointer?
 
-    init(path: String) throws {
+    /// The caller closes the handle, which SQLite can return even on failure.
+    static func open(path: String) -> (status: Int32, handle: OpaquePointer?) {
         var handle: OpaquePointer?
         // Read-only, so a busy database is reported instead of locked harder.
         let status = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil)
+        return (status, handle)
+    }
+
+    init(path: String) throws {
+        let (status, handle) = Self.open(path: path)
         guard status == SQLITE_OK, handle != nil else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
             sqlite3_close_v2(handle)
@@ -181,10 +223,9 @@ private final class Database {
 
     deinit { sqlite3_close_v2(handle) }
 
-    /// Runs `body`, closing the connection afterwards.
+    /// Runs `body`. The connection closes in `deinit`, once the last reference is gone.
     func use<T>(_ body: (Database) throws -> T) throws -> T {
-        defer { sqlite3_close_v2(handle) }
-        return try body(self)
+        try body(self)
     }
 
     /// One row per result, column name → text (SQLite's own rendering of

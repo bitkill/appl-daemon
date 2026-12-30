@@ -37,6 +37,9 @@ final class AppModel {
     private(set) var permissions: [Capability: PermissionState] = [:]
     private(set) var isChecking = false
     private(set) var localNetwork: LocalNetworkState = .unknown
+    /// Whether the Messages database can be read. Nil until the first check.
+    private(set) var messagesAccess: MessagesStore.Access?
+    private(set) var isCheckingMessagesAccess = false
     /// The last failed change, and the state it left. Outdated once the state differs.
     private var loginItemFailure: (state: LoginItemState, message: String)?
     private var loginItemRevision = 0
@@ -157,6 +160,14 @@ final class AppModel {
         refreshLoginItem()
     }
 
+    /// Reads Full Disk Access by trying the file that needs it, since macOS has no API for it.
+    func checkMessagesAccess() async {
+        guard !isCheckingMessagesAccess else { return }
+        isCheckingMessagesAccess = true
+        defer { isCheckingMessagesAccess = false }
+        messagesAccess = await Task.detached { MessagesStore.checkAccess() }.value
+    }
+
     func copyEndpoint() { copy(endpoint) }
 
     func copy(_ text: String) {
@@ -179,6 +190,11 @@ private func openPrivacySettings(for app: Capability) {
     case .calendar: "Privacy_Calendars"
     default: "Privacy_Automation"
     }
+    openPrivacySettings(pane: pane)
+}
+
+@MainActor
+private func openPrivacySettings(pane: String) {
     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
         NSWorkspace.shared.open(url)
     }
@@ -298,6 +314,7 @@ private struct GeneralSection: View {
                     Text("Allow appl-daemon in System Settings > General > Login Items.")
                 }
             }
+            FullDiskAccessRow(model: model)
         }
         // The user may be back from changing it in System Settings.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
@@ -316,6 +333,64 @@ private struct GeneralSection: View {
             "Starts appl-daemon when you log in to this Mac. Keep the app in a fixed place, such as Applications."
         case .notAnApp:
             "Available only when running as ApplDaemon.app."
+        }
+    }
+}
+
+private struct FullDiskAccessRow: View {
+    let model: AppModel
+
+    var body: some View {
+        let (symbol, tint, title, detail) = appearance
+        LabeledContent {
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 6) {
+                    Label(title, systemImage: symbol).labelStyle(StatusLabelStyle(tint: tint))
+                    Button("Check Again", systemImage: "arrow.clockwise") {
+                        Task { await model.checkMessagesAccess() }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .disabled(model.isCheckingMessagesAccess)
+                    .help("Check again")
+                }
+                if model.messagesAccess == .notPermitted {
+                    Button("Open Full Disk Access…") { openPrivacySettings(pane: "Privacy_AllFiles") }
+                        .controlSize(.small)
+                }
+            }
+        } label: {
+            Text("Full Disk Access")
+            Text("""
+                The messages_read tool needs this to read your message history. If you run appl-daemon from a \
+                terminal (--no-gui or --stdio), the terminal app needs it instead.
+                """)
+            if let detail { Text(detail) }
+        }
+        .task { await model.checkMessagesAccess() }
+        // The user may be back from changing it in System Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            Task { await model.checkMessagesAccess() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.checkMessagesAccess() }
+        }
+    }
+
+    private var appearance: (symbol: String, tint: Color, title: String, detail: String?) {
+        switch model.messagesAccess {
+        case nil:
+            ("ellipsis.circle", .secondary, "Checking…", nil)
+        case .readable:
+            ("checkmark.circle.fill", .green, "Granted", nil)
+        case .notPermitted:
+            ("exclamationmark.triangle.fill", .orange, "Not granted",
+             "Add this app to the list and turn it on. macOS may ask you to reopen the app.")
+        case .missing:
+            ("questionmark.circle", .secondary, "Unknown",
+             "This Mac has no Messages history yet, so access cannot be checked.")
+        case .failed(let message):
+            ("questionmark.circle", .secondary, "Unknown", "Could not open the Messages database: \(message)")
         }
     }
 }

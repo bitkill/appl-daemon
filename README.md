@@ -6,7 +6,8 @@ read and act on your Apple apps.
 
 It uses EventKit for Reminders and Calendar, and JXA (`osascript -l JavaScript`) for
 Notes, Messages and Mail, which have no public API. No Xcode project,
-entitlements or provisioning profiles are needed — just the Swift toolchain.
+entitlements or provisioning profiles are needed — just the Swift toolchain, and Go
+(1.21 or later) to build the app bundle with its tailnet helper.
 
 ## Build & run (on the Mac)
 
@@ -106,6 +107,9 @@ on **Allow other devices on the network** to serve the network, without a restar
 switch also applies to `--no-gui`, and is disabled while `--host` or `APPL_HOST` sets the
 address.
 
+**Tailnet** puts the server on your Tailscale network, so you can use it from anywhere;
+see [Tailnet access](#tailnet-access).
+
 **Activity…** lists the last 500 tool calls, including rejected ones, with filters by
 status and capability. It records argument names but never their values, and is kept
 in memory only.
@@ -126,6 +130,30 @@ CLI flags still work; `--no-gui` forces the headless server (use this under
 launchd), and `--stdio` runs the stdio transport. Config resolution order:
 CLI flag → `APPL_*` environment → `.env` in the working directory →
 `~/.config/appl-daemon.env`.
+
+## Tailnet access
+
+The menu bar app can join your tailnet as its own device, named `appl-daemon`. It does
+not use or change the Tailscale app on the Mac, and does not change the address the
+server listens on. It is off by default.
+
+1. In the Tailscale admin console, on the DNS page, turn on MagicDNS and HTTPS
+   certificates. The device's name then appears in public certificate logs, but the
+   device is reachable only from the tailnet (Funnel is not used).
+2. In Settings, turn on **Connect to my tailnet**, then click **Open…** and log in.
+   Approve the device in the admin console if your tailnet requires it.
+3. Copy the address, `https://appl-daemon.<tailnet>.ts.net/mcp`, into your MCP client,
+   with the same `Authorization: Bearer <token>` header as before.
+
+The helper, `tailnet-helper/`, is a small Go program built on Tailscale's `tsnet` and
+bundled by `make-app.sh`. It runs only while the switch is on and the app is open; after
+a failure, click **Try Again**. The device's keys are in
+`~/Library/Application Support/appl-daemon/tailnet`, and the log is `tailnet.log` next to
+that folder. Turning the switch off disconnects the device but keeps it logged in; to
+remove it, delete it in the admin console.
+
+The helper does not upload logs to Tailscale, so it cannot join a tailnet that requires
+client logging.
 
 ## Caveats
 

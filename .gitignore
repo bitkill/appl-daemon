@@ -3,3 +3,4 @@
 .swiftpm/
 .env
 ApplDaemon.app/
+tailnet-helper/tailnet-helper

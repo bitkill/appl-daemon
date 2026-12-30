@@ -28,6 +28,7 @@ enum PermissionState: Equatable, Sendable {
 @MainActor @Observable
 final class AppModel {
     let token: String?
+    let tailnet: Tailnet
     var address: ListenAddress
     var server: ServerState = .starting {
         didSet { serverRevision += 1 }
@@ -45,6 +46,7 @@ final class AppModel {
         self.address = address
         self.port = port
         self.token = token
+        tailnet = Tailnet(port: port)
         for capability in Capability.allCases {
             switches[capability] = capability.isSwitchedOn
         }
@@ -101,6 +103,28 @@ final class AppModel {
             }
         }
         localNetwork = .unknown
+    }
+
+    func setTailnetOn(_ on: Bool) {
+        Tailnet.isSwitchedOn = on
+        if on {
+            Task { await startTailnet() }
+        } else {
+            tailnet.stop()
+        }
+    }
+
+    /// Starts the tailnet device, unless it would have no server to forward to.
+    func startTailnet() async {
+        tailnet.prepare()
+        guard token != nil else { return tailnet.fail("The server has no access token.") }
+        guard case .running = server else { return tailnet.fail("The server is not running.") }
+        // The server can be set to an address that leaves out loopback.
+        let answers = await LocalNetwork.canConnect(to: "127.0.0.1", port: port)
+        // Switched off meanwhile.
+        guard Tailnet.isSwitchedOn else { return }
+        guard answers else { return tailnet.fail("The server does not answer on 127.0.0.1.") }
+        tailnet.start()
     }
 
     func copyEndpoint() { copy(endpoint) }
@@ -207,6 +231,8 @@ struct SettingsView: View {
                     }
                 }
             }
+
+            TailnetSection(model: model)
         }
         .formStyle(.grouped)
         .frame(width: 500)
@@ -408,6 +434,76 @@ private struct LocalNetworkRow: View {
         case .serving(_, firewallUnsure: false):
             ("checkmark.circle.fill", .green, "Available",
              "Devices on the same network can connect with the token, unless the router keeps them apart.")
+        }
+    }
+}
+
+private struct TailnetSection: View {
+    let model: AppModel
+
+    var body: some View {
+        Section("Tailnet") {
+            Toggle(isOn: Binding(get: { model.tailnet.isOn }, set: { model.setTailnetOn($0) })) {
+                Text("Connect to my tailnet")
+                Text("""
+                    Adds this app to your Tailscale network as its own device, apart from the Tailscale app. \
+                    Devices the tailnet allows can connect with the access token.
+                    """)
+            }
+            if model.tailnet.state != .off { status }
+            if case .connected(let url) = model.tailnet.state {
+                LabeledContent("Address") {
+                    HStack(spacing: 6) {
+                        Text(url).textSelection(.enabled)
+                        Button("Copy Tailnet Address", systemImage: "doc.on.doc") { model.copy(url) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help("Copy tailnet address")
+                    }
+                }
+            }
+        }
+    }
+
+    private var status: some View {
+        let (symbol, tint, title, detail) = appearance
+        return LabeledContent {
+            HStack(spacing: 6) {
+                Label(title, systemImage: symbol).labelStyle(StatusLabelStyle(tint: tint))
+                switch model.tailnet.state {
+                case .needsLogin(let url):
+                    Button("Open…") { NSWorkspace.shared.open(url) }
+                        .controlSize(.small)
+                        .help(url.absoluteString)
+                case .failed:
+                    Button("Try Again") { model.setTailnetOn(true) }.controlSize(.small)
+                default:
+                    EmptyView()
+                }
+            }
+        } label: {
+            Text("Status")
+            if let detail { Text(detail).textSelection(.enabled) }
+        }
+    }
+
+    private var appearance: (symbol: String, tint: Color, title: String, detail: String?) {
+        switch model.tailnet.state {
+        case .off:
+            ("circle", .secondary, "Off", nil)
+        case .starting:
+            ("ellipsis.circle", .secondary, "Starting…", "The first connection can take a minute.")
+        case .needsLogin:
+            ("person.crop.circle.badge.questionmark", .orange, "Needs login",
+             "Open the Tailscale page to add this device to your tailnet.")
+        case .needsApproval:
+            ("clock.fill", .orange, "Needs approval", "Approve the device in the Tailscale admin console.")
+        case .connected:
+            ("checkmark.circle.fill", .green, "Connected", nil)
+        case .stopping:
+            ("ellipsis.circle", .secondary, "Stopping…", nil)
+        case .failed(let message):
+            ("xmark.circle.fill", .red, "Failed", message)
         }
     }
 }

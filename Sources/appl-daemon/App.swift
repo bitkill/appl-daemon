@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Task {
             await bind()
+            if Tailnet.isSwitchedOn { await model.startTailnet() }
             await model.checkLocalNetwork()
         }
 
@@ -68,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await model.check(model.enabledApps)
             if model.grantedApps.count < model.enabledApps.count { showSettings() }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Foundation.Notification) {
+        model.tailnet.stop()
     }
 
     /// Binds the model's address and updates the server state. Returns

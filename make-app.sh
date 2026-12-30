@@ -4,12 +4,22 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# The tailnet helper is a separate Go program. Go fetches the pinned modules
+# (and a newer Go toolchain, if go.mod needs one) on the first build.
+GO=$(command -v go || echo /usr/local/go/bin/go)
+if [ ! -x "$GO" ]; then
+  echo "Go is needed to build the tailnet helper: https://go.dev/dl/" >&2
+  exit 1
+fi
+
 swift build -c release
+(cd tailnet-helper && CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o ../.build/tailnet-helper .)
 
 APP=ApplDaemon.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/appl-daemon "$APP/Contents/MacOS/appl-daemon"
+cp .build/tailnet-helper "$APP/Contents/MacOS/tailnet-helper"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 chmod +x "$APP/Contents/MacOS/appl-daemon"
 

@@ -12,10 +12,12 @@ import NIOCore
 
 // MARK: - Shared server handle
 
-/// Keeps the NIO channel alive for the lifetime of the process (GUI mode).
+/// Holds the listening NIO channel, and the connections it accepted from
+/// other devices, until the address changes or the process ends (GUI mode).
 final class ChannelBox: @unchecked Sendable {
     static let shared = ChannelBox()
     var channel: Channel?
+    var connections: NetworkConnections?
 }
 
 // MARK: - Permissions model
@@ -41,15 +43,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: SettingsWindowController?
     private var activityWindow: ActivityWindowController?
-    private let host: String
     private let port: Int
     private let token: String?
 
-    init(host: String, port: Int, token: String?) {
-        self.host = host
+    init(address: ListenAddress, port: Int, token: String?) {
         self.port = port
         self.token = token
-        model = AppModel(host: host, port: port, token: token)
+        model = AppModel(address: address, port: port, token: token)
         super.init()
     }
 
@@ -66,16 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await router.notifyToolsChanged() }
         }
 
+        model.onNetworkAllowedChanged = { [weak self] allowed in
+            Task { await self?.applyNetworkAllowed(allowed) }
+        }
+
         Task {
-            do {
-                let (channel, url) = try await startHTTPServer(
-                    host: host, port: port, token: token, router: router)
-                ChannelBox.shared.channel = channel
-                model.server = .running(url: url)
-            } catch {
-                model.server = .failed("\(error)")
-            }
-            refresh()
+            await bind()
             await model.checkLocalNetwork()
         }
 
@@ -85,6 +81,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await model.check(model.enabledApps.filter { model.permissions[$0] != .granted })
             if model.grantedApps.count < model.enabledApps.count { showSettings() }
         }
+    }
+
+    /// Binds the model's address and updates the server state. Returns
+    /// whether the server is running.
+    @discardableResult
+    private func bind() async -> Bool {
+        defer { refresh() }
+        let connections = NetworkConnections()
+        do {
+            let (channel, url) = try await startHTTPServer(
+                host: model.address.host, port: port, token: token, router: router, connections: connections)
+            ChannelBox.shared.channel = channel
+            ChannelBox.shared.connections = connections
+            model.server = .running(url: url)
+            return true
+        } catch {
+            model.server = .failed("\(error)")
+            return false
+        }
+    }
+
+    /// Moves the server to the address for the network switch. The port is
+    /// the same, so the old channel has to close before the new one binds.
+    private func applyNetworkAllowed(_ allowed: Bool) async {
+        // Also keeps two changes from overlapping.
+        if case .starting = model.server { return }
+        model.server = .starting
+        refresh()
+
+        // Saved as on only once it works, so a failure leaves it off.
+        ListenAddress.isNetworkAllowed = false
+        try? await ChannelBox.shared.channel?.close().get()
+        ChannelBox.shared.connections?.closeAll()
+        ChannelBox.shared.channel = nil
+        ChannelBox.shared.connections = nil
+
+        model.address = .setting(networkAllowed: allowed)
+        if await bind() {
+            ListenAddress.isNetworkAllowed = allowed
+        } else {
+            model.address = .setting(networkAllowed: false)
+        }
+        await model.checkLocalNetwork()
     }
 
     @objc private func showSettings() {
@@ -208,10 +247,10 @@ extension AppDelegate: NSMenuDelegate {
 // MARK: - GUI entry point (called from main.swift; never returns)
 
 @MainActor
-func runGUI(host: String, port: Int, token: String?) async {
+func runGUI(address: ListenAddress, port: Int, token: String?) async {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    let delegate = AppDelegate(host: host, port: port, token: token)
+    let delegate = AppDelegate(address: address, port: port, token: token)
     app.delegate = delegate
     app.run()
 }

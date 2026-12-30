@@ -26,21 +26,23 @@ enum PermissionState: Equatable, Sendable {
 /// Observable state shared by the menu and the Settings window.
 @MainActor @Observable
 final class AppModel {
-    let endpoint: String
     let token: String?
-    var server: ServerState = .starting
+    var address: ListenAddress
+    var server: ServerState = .starting {
+        didSet { serverRevision += 1 }
+    }
     private(set) var switches: [Capability: Bool] = [:]
     private(set) var permissions: [Capability: PermissionState] = [:]
     private(set) var isChecking = false
     private(set) var localNetwork: LocalNetworkState = .unknown
-    @ObservationIgnored private let host: String
     @ObservationIgnored private let port: Int
+    @ObservationIgnored private var serverRevision = 0
     @ObservationIgnored var onCapabilitiesChanged: () -> Void = {}
+    @ObservationIgnored var onNetworkAllowedChanged: (Bool) -> Void = { _ in }
 
-    init(host: String, port: Int, token: String?) {
-        self.host = host
+    init(address: ListenAddress, port: Int, token: String?) {
+        self.address = address
         self.port = port
-        endpoint = "http://\(host):\(port)/mcp"
         self.token = token
         for capability in Capability.allCases {
             switches[capability] = capability.isSwitchedOn
@@ -50,6 +52,9 @@ final class AppModel {
             permissions[app] = granted ? .granted : .unknown
         }
     }
+
+    /// Computed on every use, because this Mac's network address can change.
+    var endpoint: String { LocalNetwork.endpoint(host: address.host, port: port) }
 
     func isOn(_ capability: Capability) -> Bool { switches[capability] ?? true }
 
@@ -95,9 +100,18 @@ final class AppModel {
 
     /// Checks whether other devices can reach the server, once it is running.
     func checkLocalNetwork() async {
-        guard case .running = server, localNetwork != .checking else { return }
+        guard localNetwork != .checking else { return }
         localNetwork = .checking
-        localNetwork = await LocalNetwork.check(host: host, port: port)
+        // Starts over if the server moved to another address meanwhile.
+        while case .running = server {
+            let revision = serverRevision
+            let result = await LocalNetwork.check(host: address.host, port: port)
+            if revision == serverRevision {
+                localNetwork = result
+                return
+            }
+        }
+        localNetwork = .unknown
     }
 
     func copyEndpoint() { copy(endpoint) }
@@ -171,6 +185,7 @@ struct SettingsView: View {
                             .help("Copy endpoint")
                     }
                 }
+                NetworkSwitch(model: model)
                 LocalNetworkRow(model: model)
                 LabeledContent("Access token") {
                     if let token = model.token {
@@ -280,6 +295,58 @@ private struct PermissionLabel: View {
     }
 }
 
+private struct NetworkSwitch: View {
+    let model: AppModel
+    @State private var isConfirming = false
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { !model.address.isLoopback },
+            set: { on in
+                if on { isConfirming = true } else { model.onNetworkAllowedChanged(false) }
+            })
+        ) {
+            Text("Allow other devices on the network")
+            Text(caption)
+        }
+        .disabled(isDisabled)
+        .alert("Allow other devices on the network?", isPresented: $isConfirming) {
+            Button("Allow on Network") { model.onNetworkAllowedChanged(true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("""
+                Devices on your network will be able to reach Mail, Messages, Reminders, Notes, Calendar and \
+                custom scripts on this Mac. Only the access token protects them, and it is sent over \
+                unencrypted HTTP.
+
+                The macOS firewall may ask you to allow the app.
+                """)
+        }
+    }
+
+    private var isDisabled: Bool {
+        if case .starting = model.server { return true }
+        return model.address.source != .setting
+    }
+
+    private var caption: String {
+        switch model.address.source {
+        case .flag: return "Set to \(model.address.host) by the --host option."
+        case .environment: return "Set to \(model.address.host) by APPL_HOST in the environment."
+        case .dotEnv: return "Set to \(model.address.host) by APPL_HOST in the .env file."
+        case .setting: break
+        }
+        switch model.server {
+        case .starting: return "Starting…"
+        case .failed: return "The server is not running, so no device can connect."
+        case .running:
+            return model.address.isLoopback
+                ? "Only this Mac can connect."
+                : "Devices on your network can connect with the access token."
+        }
+    }
+}
+
 private struct LocalNetworkRow: View {
     let model: AppModel
 
@@ -323,7 +390,9 @@ private struct LocalNetworkRow: View {
             ("ellipsis.circle", .secondary, "Checking…", nil)
         case .thisMacOnly:
             ("lock.fill", .secondary, "This Mac only",
-             "To let other devices connect, set APPL_HOST=0.0.0.0 in ~/.config/appl-daemon.env and reopen the app.")
+             model.address.source == .setting
+                ? "To let other devices connect, turn on the switch above."
+                : "To let other devices connect, change the address set outside the app.")
         case .noNetwork:
             ("wifi.slash", .orange, "No network", "This Mac has no Wi-Fi or Ethernet address.")
         case .notAnswering(let address):

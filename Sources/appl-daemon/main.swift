@@ -47,8 +47,10 @@ actor Router {
             ])
     }
 
-    /// Starts the shared stateless server and the idle-session reaper.
+    /// Starts the shared stateless server and the idle-session reaper. Does
+    /// nothing if already started, so the listening address can change.
     func start() async throws {
+        guard statelessServer == nil else { return }
         let server = await makeServer()
         try await server.start(transport: stateless)
         statelessServer = server
@@ -316,10 +318,8 @@ if CommandLine.arguments.contains("--stdio") {
     exit(0)
 }
 
-let host = [
-    flag("--host", default: "\0"),
-    dotEnvValue("APPL_HOST"),
-].compactMap { $0 }.first ?? "127.0.0.1"
+// From --host, APPL_HOST, .env, or the network switch in Settings.
+let listenAddress = ListenAddress.resolve(flag: flag("--host", default: "\0"))
 let port = [
     flag("--port", default: "\0"),
     dotEnvValue("APPL_PORT"),
@@ -328,13 +328,16 @@ let port = [
 let token: String? = AccessToken.resolve(flag: flag("--token", default: "\0")).value
 
 /// Starts the router and binds the HTTP server; returns the listening channel.
-func startHTTPServer(host: String, port: Int, token: String?, router: Router) async throws -> (channel: Channel, url: String) {
+/// Connections from other devices are added to `connections`.
+func startHTTPServer(
+    host: String, port: Int, token: String?, router: Router, connections: NetworkConnections = NetworkConnections()
+) async throws -> (channel: Channel, url: String) {
     try await router.start()
-    let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
-    let bootstrap = ServerBootstrap(group: group)
+    let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
         .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
         .childChannelInitializer { channel in
-            channel.pipeline.configureHTTPServerPipeline().flatMap {
+            connections.add(channel)
+            return channel.pipeline.configureHTTPServerPipeline().flatMap {
                 channel.pipeline.addHandler(HTTPHandler(router: router, token: token))
             }
         }
@@ -346,12 +349,13 @@ func startHTTPServer(host: String, port: Int, token: String?, router: Router) as
 // Default on macOS: menu bar app with status icon and permissions screen.
 // Pass --no-gui (e.g. under launchd) for the headless server.
 if !CommandLine.arguments.contains("--no-gui") {
-    await runGUI(host: host, port: port, token: token)
+    await runGUI(address: listenAddress, port: port, token: token)
     exit(0)
 }
 #endif
 
 let router = Router()
-let (channel, url) = try await startHTTPServer(host: host, port: port, token: token, router: router)
+let (channel, url) = try await startHTTPServer(
+    host: listenAddress.host, port: port, token: token, router: router)
 print("appl-daemon MCP server listening on \(url)" + (token != nil ? " (bearer token required)" : ""))
 try await channel.closeFuture.get()

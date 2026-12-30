@@ -25,7 +25,7 @@ Arguments:
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--host` | `127.0.0.1` | Bind address. `0.0.0.0` for LAN / Tailscale access |
+| `--host` | `127.0.0.1` | Bind address. `0.0.0.0` for LAN / Tailscale access. If omitted, read from `APPL_HOST` in the environment, then `.env`, then the network switch in Settings |
 | `--port` | `7433` | TCP port. MCP endpoint is `http://host:port/mcp` |
 | `--token` | none | Bearer token. **Required** when binding beyond localhost. If omitted, read from `APPL_TOKEN` in the environment, then `.env` in the working directory (so the example above can drop `--token` when that file is present) |
 | `--stdio` | off | Run with the stdio transport instead of HTTP (for local testing) |
@@ -98,8 +98,10 @@ reach that app anyway. The switches also apply to `--no-gui` and `--stdio`.
 
 The Server section also shows whether other devices on the local network can connect:
 it checks the listening address, connects to this Mac's own network address, and reads
-the macOS firewall's rules. By default the server is on `127.0.0.1`, this Mac only; set
-`APPL_HOST=0.0.0.0` to serve the network.
+the macOS firewall's rules. By default the server is on `127.0.0.1`, this Mac only; turn
+on **Allow other devices on the network** to serve the network, without a restart. The
+switch also applies to `--no-gui`, and is disabled while `--host` or `APPL_HOST` sets the
+address.
 
 **Activity…** lists the last 500 tool calls, including rejected ones, with filters by
 status and capability. It records argument names but never their values, and is kept
@@ -112,7 +114,8 @@ Build a double-clickable bundle and run it at login:
 
 ```bash
 ./make-app.sh          # → ApplDaemon.app
-# config: ~/.config/appl-daemon.env with APPL_TOKEN / APPL_HOST=0.0.0.0 / APPL_PORT
+# optional config: ~/.config/appl-daemon.env with APPL_TOKEN / APPL_PORT.
+# Leave APPL_HOST out so the Settings switch controls network access.
 # move to /Applications, then System Settings → General → Login Items → add ApplDaemon.app
 ```
 

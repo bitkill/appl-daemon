@@ -23,9 +23,8 @@ enum LocalNetwork {
     /// checks each part: the listening address, a connection to it, and the
     /// firewall. A router can still keep devices apart.
     static func check(host: String, port: Int) async -> LocalNetworkState {
-        if isLoopback(host) { return .thisMacOnly }
-        let isWildcard = ["0.0.0.0", "::", "*"].contains(host)
-        let addresses = isWildcard ? lanAddresses() : [host]
+        if ListenAddress.isLoopback(host) { return .thisMacOnly }
+        let addresses = isWildcard(host) ? lanAddresses() : [host]
         guard !addresses.isEmpty else { return .noNetwork }
 
         var answering: [String] = []
@@ -37,12 +36,22 @@ enum LocalNetwork {
         let firewall = await Task.detached { firewallVerdict() }.value
         if firewall == .blocked { return .blockedByFirewall }
         return .serving(
-            urls: answering.map { "http://\($0.contains(":") ? "[\($0)]" : $0):\(port)/mcp" },
+            urls: answering.map { url(host: $0, port: port) },
             firewallUnsure: firewall == .unsure)
     }
 
-    static func isLoopback(_ host: String) -> Bool {
-        host == "localhost" || host == "::1" || host.hasPrefix("127.")
+    /// The URL clients should use: this Mac's network address when the server
+    /// listens on all interfaces, if it has one.
+    static func endpoint(host: String, port: Int) -> String {
+        url(host: isWildcard(host) ? lanAddresses().first ?? host : host, port: port)
+    }
+
+    private static func isWildcard(_ host: String) -> Bool {
+        ["0.0.0.0", "::", "*"].contains(host)
+    }
+
+    private static func url(host: String, port: Int) -> String {
+        "http://\(host.contains(":") ? "[\(host)]" : host):\(port)/mcp"
     }
 
     /// IPv4 addresses of active Wi-Fi and Ethernet interfaces. VPN tunnels

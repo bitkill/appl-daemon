@@ -32,7 +32,7 @@ enum Mark {
 
     private static func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
-    private static var apple: CGPath {
+    static var apple: CGPath {
         let path = CGMutablePath()
         path.move(to: p(50, 29))
         path.addCurve(to: p(72, 23), control1: p(56, 26), control2: p(63, 23))
@@ -47,7 +47,7 @@ enum Mark {
         return path
     }
 
-    private static var leaf: CGPath {
+    static var leaf: CGPath {
         let path = CGMutablePath()
         path.move(to: p(50, 22))
         path.addCurve(to: p(70, 2), control1: p(50, 10), control2: p(58, 2))
@@ -56,7 +56,7 @@ enum Mark {
         return path
     }
 
-    private static var links: CGPath {
+    static var links: CGPath {
         let path = CGMutablePath()
         path.move(to: p(18, 84.85))
         path.addLine(to: p(85.88, 16.97))

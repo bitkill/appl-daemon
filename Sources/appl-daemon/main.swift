@@ -279,7 +279,7 @@ if CommandLine.arguments.contains("--stdio") {
     let server = await makeServer()
     let transport = StdioTransport()
     try await server.start(transport: transport)
-    await server.waitUntilCompleted()
+    try await server.waitUntilFinished()
     exit(0)
 }
 

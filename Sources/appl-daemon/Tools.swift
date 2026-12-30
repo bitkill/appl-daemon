@@ -122,7 +122,7 @@ let appleTools: [AppleTool] = [
     AppleTool(
         tool: Tool(
             name: "calendar_calendars",
-            description: "List calendars (name, id, writable).",
+            description: "List calendars (name, writable).",
             inputSchema: schema([:], [])),
         script: calendarCalendarsScript),
     AppleTool(

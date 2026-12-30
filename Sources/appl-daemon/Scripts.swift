@@ -209,7 +209,7 @@ let calendarCalendarsScript = """
 function main(a) {
     const Cal = Application('Calendar');
     return Cal.calendars().map(function(c) {
-        return { id: c.id(), name: c.name(), writable: c.writable() };
+        return { name: c.name(), writable: c.writable() };
     });
 }
 """
@@ -230,7 +230,7 @@ function main(a) {
             const s = e.startDate();
             if (!s || s < from || s > to) continue;
             out.push({
-                id: e.id(),
+                id: (function(){ try { return e.id(); } catch(x) { return null; } })(),
                 calendar: c.name(),
                 title: e.summary(),
                 start: iso(s),
@@ -269,7 +269,7 @@ function main(a) {
         alldayEvent: a.all_day ? 'yes' : 'no'
     });
     cal.events.push(ev);
-    return { ok: true, id: ev.id(), title: ev.summary(), calendar: cal.name() };
+    return { ok: true, id: (function(){ try { return ev.id(); } catch(x) { return null; } })(), title: ev.summary(), calendar: cal.name() };
 }
 """
 
@@ -378,7 +378,7 @@ function main(a) {
     for (const acc of Mail.accounts()) {
         for (const mb of acc.mailboxes()) {
             if (mb.name() !== 'INBOX') continue;
-            const unread = mb.messages.whose({readMessage: false})();
+            const unread = mb.messages.whose({readStatus: false})();
             for (const m of unread.slice(0, limit)) {
                 out.push({
                     account: acc.name(),
@@ -411,7 +411,7 @@ function main(a) {
                 subject: m.subject(),
                 sender: m.sender(),
                 date_received: iso(m.dateReceived()),
-                read: m.readMessage(),
+                read: m.readStatus(),
                 mailbox: mb.name(),
                 account: acc.name(),
                 content: String(m.content())

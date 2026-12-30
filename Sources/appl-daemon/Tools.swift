@@ -247,11 +247,14 @@ func registerAppleTools(_ server: Server) async {
             for (key, value) in arguments {
                 args[key] = valueToAny(value)
             }
+            CallStats.shared.recordCall(appleTool.tool.name)
             do {
                 return .text(try runJXA(body: script, args))
             } catch let error as JxaError {
+                CallStats.shared.recordError()
                 throw MCPError.internalError(error.description)
             } catch {
+                CallStats.shared.recordError()
                 throw MCPError.internalError(String(describing: error))
             }
         }

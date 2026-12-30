@@ -82,6 +82,34 @@ Remote MCP install, with the token stored as a secret env var:
 manage_connections install  name=appl  url=http://<mac>:7433/mcp  headers.Authorization=Bearer ${APPL_TOKEN}  env_keys=[APPL_TOKEN]
 ```
 
+## Run as a menu bar app
+
+On macOS the binary is a **menu bar app by default** (no dock icon): a status
+icon that is
+
+- ⚙️ gray while starting,
+- ✅ green when the MCP server is up (yellow if tool calls have errored),
+- ❌ red if the server failed to bind.
+
+The menu shows the endpoint, a live "N tool calls · M errors" counter, and
+**Permissions (x/5)** which opens the permissions screen. On first launch the
+app probes Reminders, Notes, Calendar, Messages and Mail — each probe makes
+macOS show its Automation prompt — and opens the permissions window listing
+each app's status (granted / prompt pending / denied).
+
+Build a double-clickable bundle and run it at login:
+
+```bash
+./make-app.sh          # → ApplDaemon.app
+# config: ~/.config/appl-daemon.env with APPL_TOKEN / APPL_HOST=0.0.0.0 / APPL_PORT
+# move to /Applications, then System Settings → General → Login Items → add ApplDaemon.app
+```
+
+CLI flags still work; `--no-gui` forces the headless server (use this under
+launchd), and `--stdio` runs the stdio transport. Config resolution order:
+CLI flag → `APPL_*` environment → `.env` in the working directory →
+`~/.config/appl-daemon.env`.
+
 ## Caveats
 
 - `calendar_events` fetches every event of each calendar and filters in

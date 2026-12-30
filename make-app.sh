@@ -1,0 +1,38 @@
+#!/bin/bash
+# Builds the release binary and wraps it in a menu bar .app bundle.
+# Run on the Mac: ./make-app.sh   →  ApplDaemon.app
+set -euo pipefail
+cd "$(dirname "$0")"
+
+swift build -c release
+
+APP=ApplDaemon.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS"
+cp .build/release/appl-daemon "$APP/Contents/MacOS/appl-daemon"
+chmod +x "$APP/Contents/MacOS/appl-daemon"
+
+cat > "$APP/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>appl-daemon</string>
+  <key>CFBundleIdentifier</key><string>com.rui.appl-daemon</string>
+  <key>CFBundleName</key><string>ApplDaemon</string>
+  <key>CFBundleDisplayName</key><string>appl-daemon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSUIElement</key><true/>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>appl-daemon needs Automation access to Reminders, Notes, Calendar, Messages and Mail so they can be controlled remotely via MCP.</string>
+</dict>
+</plist>
+EOF
+
+echo "Built $APP."
+echo "Config lives in ~/.config/appl-daemon.env (APPL_TOKEN, APPL_HOST, APPL_PORT), e.g.:"
+echo "  mkdir -p ~/.config && printf 'APPL_TOKEN=%s\nAPPL_HOST=0.0.0.0\nAPPL_PORT=7433\n' \"\$(openssl rand -hex 24)\" > ~/.config/appl-daemon.env"
+echo "Move $APP to /Applications and add it to System Settings → General → Login Items to start at login."

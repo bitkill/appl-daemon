@@ -38,7 +38,7 @@ function run(argv) {
 """
 
 /// Runs a JXA script body (defining `main(a)`) with JSON args; returns stdout.
-func runJXA(body: String, _ args: [String: Any]) throws -> String {
+func runJXA(body: String, _ args: [String: Any], timeout: TimeInterval = 120) throws -> String {
     let script = jxaPrelude + "\n" + body + "\n" + jxaTrampoline
     let data = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
     let json = String(data: data, encoding: .utf8) ?? "{}"
@@ -59,7 +59,7 @@ func runJXA(body: String, _ args: [String: Any]) throws -> String {
 
     // Long enough to ride out app launches / permission-prompt stalls, short
     // enough that a wedged script doesn't hang the tool call forever.
-    let deadline = Date().addingTimeInterval(120)
+    let deadline = Date().addingTimeInterval(timeout)
     while p.isRunning && Date() < deadline {
         usleep(200_000)
     }
@@ -79,6 +79,31 @@ func runJXA(body: String, _ args: [String: Any]) throws -> String {
 }
 
 // MARK: - Value plumbing
+
+/// Tool-call counters shown in the menu bar UI.
+final class CallStats: @unchecked Sendable {
+    static let shared = CallStats()
+    private let lock = NSLock()
+    private var calls = 0
+    private var errors = 0
+    private var lastTool: String?
+
+    func recordCall(_ tool: String) {
+        lock.lock(); defer { lock.unlock() }
+        calls += 1
+        lastTool = tool
+    }
+
+    func recordError() {
+        lock.lock(); defer { lock.unlock() }
+        errors += 1
+    }
+
+    var snapshot: (calls: Int, errors: Int, lastTool: String?) {
+        lock.lock(); defer { lock.unlock() }
+        return (calls, errors, lastTool)
+    }
+}
 
 func valueToAny(_ v: Value) -> Any {
     switch v {

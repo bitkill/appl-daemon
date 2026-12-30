@@ -275,19 +275,24 @@ func flag(_ name: String, default def: String) -> String? {
     return CommandLine.arguments[i + 1]
 }
 
-/// Value of `key` from `.env` in the current directory; nil if the file or key is missing.
+/// Value of `key` from a `.env` file — the current directory, then
+/// `~/.config/appl-daemon.env` (needed when run from an .app bundle whose
+/// working directory is `/`). Nil if no file defines the key.
 func dotEnvValue(_ key: String) -> String? {
-    guard let text = try? String(contentsOfFile: ".env", encoding: .utf8) else { return nil }
-    for raw in text.components(separatedBy: .newlines) {
-        let line = raw.trimmingCharacters(in: .whitespaces)
-        if line.isEmpty || line.hasPrefix("#") { continue }
-        guard let eq = line.firstIndex(of: "="),
-              line[..<eq].trimmingCharacters(in: .whitespaces) == key else { continue }
-        var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-        if value.count >= 2, let quote = value.first, quote == "\"" || quote == "'", value.last == quote {
-            value = String(value.dropFirst().dropLast())
+    let candidates = [".env", NSHomeDirectory() + "/.config/appl-daemon.env"]
+    for path in candidates {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            guard let eq = line.firstIndex(of: "="),
+                  line[..<eq].trimmingCharacters(in: .whitespaces) == key else { continue }
+            var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            if value.count >= 2, let quote = value.first, quote == "\"" || quote == "'", value.last == quote {
+                value = String(value.dropFirst().dropLast())
+            }
+            return value
         }
-        return value
     }
     return nil
 }
@@ -300,8 +305,14 @@ if CommandLine.arguments.contains("--stdio") {
     exit(0)
 }
 
-let host = flag("--host", default: "127.0.0.1")!
-let port = Int(flag("--port", default: "7433")!) ?? 7433
+let host = [
+    flag("--host", default: "\0"),
+    dotEnvValue("APPL_HOST"),
+].compactMap { $0 }.first ?? "127.0.0.1"
+let port = [
+    flag("--port", default: "\0"),
+    dotEnvValue("APPL_PORT"),
+].compactMap { $0 }.first.flatMap { Int($0) } ?? 7433
 // First non-empty source wins: --token, then APPL_TOKEN in the environment, then .env.
 let token = [
     flag("--token", default: "\0"),
@@ -315,17 +326,31 @@ if host != "127.0.0.1" && host != "localhost" && token == nil {
     exit(2)
 }
 
-let router = Router()
-try await router.start()
-
-let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
-let bootstrap = ServerBootstrap(group: group)
-    .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
-    .childChannelInitializer { channel in
-        channel.pipeline.configureHTTPServerPipeline().flatMap {
-            channel.pipeline.addHandler(HTTPHandler(router: router, token: token))
+/// Starts the router and binds the HTTP server; returns the listening channel.
+func startHTTPServer(host: String, port: Int, token: String?, router: Router) async throws -> (channel: Channel, url: String) {
+    try await router.start()
+    let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
+    let bootstrap = ServerBootstrap(group: group)
+        .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+        .childChannelInitializer { channel in
+            channel.pipeline.configureHTTPServerPipeline().flatMap {
+                channel.pipeline.addHandler(HTTPHandler(router: router, token: token))
+            }
         }
-    }
-let channel = try await bootstrap.bind(host: host, port: port).get()
-print("appl-daemon MCP server listening on http://\(host):\(port)/mcp" + (token != nil ? " (bearer token required)" : ""))
+    let channel = try await bootstrap.bind(host: host, port: port).get()
+    return (channel, "http://\(host):\(port)/mcp")
+}
+
+#if canImport(AppKit)
+// Default on macOS: menu bar app with status icon and permissions screen.
+// Pass --no-gui (e.g. under launchd) for the headless server.
+if !CommandLine.arguments.contains("--no-gui") {
+    await runGUI(host: host, port: port, token: token)
+    exit(0)
+}
+#endif
+
+let router = Router()
+let (channel, url) = try await startHTTPServer(host: host, port: port, token: token, router: router)
+print("appl-daemon MCP server listening on \(url)" + (token != nil ? " (bearer token required)" : ""))
 try await channel.closeFuture.get()

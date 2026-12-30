@@ -130,7 +130,7 @@ let appleTools: [AppleTool] = [
     AppleTool(
         tool: Tool(
             name: "calendar_events",
-            description: "List calendar events in a date range (ISO-8601). Defaults: from = 24h ago, to = 7 days ahead.",
+            description: "List calendar events in a date range (ISO-8601). Defaults: from = 24h ago, to = 7 days ahead. Returns {events, count} plus skipped_calendars/truncated when some calendars had to be skipped.",
             inputSchema: schema([
                 "from": prop("string", "Range start, ISO-8601"),
                 "to": prop("string", "Range end, ISO-8601"),

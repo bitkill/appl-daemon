@@ -216,33 +216,54 @@ function main(a) {
 
 let calendarEventsScript = """
 function main(a) {
+    // Calendar scripting is the flakiest of the Apple apps: individual
+    // calendars and individual properties can raise errors (-1743 et al.)
+    // and enumerating every event is slow. So: guard everything per calendar
+    // and per property, stop a calendar once events pass `to`, and keep an
+    // overall time budget so this tool can never wedge a call.
     const Cal = Application('Calendar');
     const from = a.from ? new Date(a.from) : new Date(Date.now() - 86400000);
     const to = a.to ? new Date(a.to) : new Date(Date.now() + 7 * 86400000);
+    const budgetMs = 45000;
+    const started = Date.now();
+    const read = function(fn, fallback) { try { return fn(); } catch (x) { return fallback; } };
     let cals = Cal.calendars();
     if (a.calendar) {
         cals = cals.filter(function(c){ return c.name() === a.calendar; });
         if (!cals.length) err('No calendar named: ' + a.calendar);
     }
     const out = [];
+    const skipped = [];
+    let truncated = false;
     for (const c of cals) {
-        for (const e of c.events()) {
-            const s = e.startDate();
-            if (!s || s < from || s > to) continue;
+        if (Date.now() - started > budgetMs) { truncated = true; break; }
+        let name = read(function(){ return c.name(); }, '?');
+        let events;
+        try { events = c.events(); } catch (e) { skipped.push(name + ' (events: ' + e.message + ')'); continue; }
+        for (const e of events) {
+            const s = read(function(){ return e.startDate(); }, null);
+            if (!s) continue;
+            // Calendar lists events in ascending start order; once we are past
+            // the window the rest of this calendar is out of range too.
+            if (s > to) break;
+            if (s < from) continue;
             out.push({
-                id: (function(){ try { return e.id(); } catch(x) { return null; } })(),
-                calendar: c.name(),
-                title: e.summary(),
+                id: read(function(){ return e.id(); }, null),
+                calendar: name,
+                title: read(function(){ return e.summary(); }, ''),
                 start: iso(s),
-                end: iso(e.endDate()),
-                all_day: e.alldayEvent() === 'yes',
-                location: e.location() || '',
-                notes: e.description() || ''
+                end: iso(read(function(){ return e.endDate(); }, null)),
+                all_day: read(function(){ return e.alldayEvent(); }, 'no') === 'yes',
+                location: read(function(){ return e.location(); }, '') || '',
+                notes: read(function(){ return e.description(); }, '') || ''
             });
         }
     }
     out.sort(function(x, y){ return x.start < y.start ? -1 : 1; });
-    return out.slice(0, 200);
+    const result = { events: out.slice(0, 200), count: out.length };
+    if (skipped.length) result.skipped_calendars = skipped;
+    if (truncated) result.truncated = 'time budget reached — narrow the from/to range';
+    return result;
 }
 """
 

@@ -126,8 +126,10 @@ CLI flag → `APPL_*` environment → `.env` in the working directory →
 
 ## Caveats
 
-- `calendar_events` fetches every event of each calendar and filters in
-  process — fine for personal calendars, slow for huge ones.
+- `calendar_events` walks calendars until events pass the `to` date (Calendar
+  returns them in ascending start order) and gives up after 45s, reporting
+  `skipped_calendars` / `truncated` rather than failing — Calendar scripting is
+  the flakiest of the apps, so narrow the range for big calendars.
 - Apple events (osascript) require the target app to be scriptable and, for
   Mail/Calendar, will launch them on first use.
 - Reading Messages chat history and sending both go through the Messages app
